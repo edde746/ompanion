@@ -41,10 +41,10 @@ async function prompt(message: string): Promise<void> {
 	await omp.waitFor(frame => frame.type === "prompt_result" && frame.id === response.id, { since });
 }
 
-/** The roster once it lists Helper with the metrics its transcript holds. */
+/** The first `agents.updated` from `since` on with Helper and the metrics its transcript holds. */
 function restoredHelper(since: number): Promise<AgentRow | undefined> {
 	return omp
-		.waitEvent("agents.changed", { since, where: data => helper(data)?.history?.metrics !== undefined })
+		.waitEvent("agents.updated", { since, where: data => helper(data)?.history?.metrics !== undefined })
 		.then(frame => helper(frame.data));
 }
 
@@ -56,7 +56,7 @@ test("an opened or switched-to session lists the subagents it ran before any new
 		{ steps: [{ text: "the helper said hi" }] },
 	]);
 	await prompt("delegate a greeting");
-	await omp.waitEvent("agents.changed", { since, where: data => helper(data)?.status === "parked" });
+	await omp.waitEvent("agents.updated", { since, where: data => helper(data)?.status === "parked" });
 	const withHelper = await sessionFile();
 
 	// A process on a session without subagents knows no Helper.

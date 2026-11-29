@@ -887,7 +887,8 @@ describe("companion", () => {
   test("pause, agents, requests and session changes", () => {
     let view = apply(sessionView(), [
       ompxEvent("pause.changed", { paused: true, pausedAt: 1790354150819 }),
-      ompxEvent("agents.changed", {
+      ompxEvent("agents.updated", {
+        seq: 1,
         agents: [
           {
             id: "Echo",
@@ -904,6 +905,7 @@ describe("companion", () => {
             },
           },
         ],
+        removed: [],
       }),
       { type: "ompx", kind: "request", id: "ask-1", method: "ask", params: { questions: [] } },
     ]);
@@ -929,7 +931,8 @@ describe("companion", () => {
     // birthtimeMs when the transcript has no timestamp; both carry a fraction of a millisecond.
     const view = reduce(
       sessionView(),
-      ompxEvent("agents.changed", {
+      ompxEvent("agents.updated", {
+        seq: 1,
         agents: [
           {
             id: "Helper",
@@ -942,10 +945,46 @@ describe("companion", () => {
             lastActivity: 1790516932913.5767,
           },
         ],
+        removed: [],
       }),
     );
     const agent = view.agents[0];
     expect([agent?.status, agent?.createdAt, agent?.lastActivity]).toEqual(["parked", 1790516932881, 1790516932914]);
+  });
+
+  test("agents.updated replaces, adds and drops rows by id, after the agents.list snapshot it seeded from", () => {
+    const row = (id: string, status: string) => ({
+      id,
+      displayName: id,
+      kind: "sub",
+      parentId: "Main",
+      status,
+      sessionFile: `/s/${id}.jsonl`,
+      createdAt: 1,
+      lastActivity: 2,
+    });
+    const statuses = (view: SessionView) => view.agents.map((agent) => [agent.id, agent.status]);
+    let view = withCompanionSnapshot(sessionView(), { seq: 4, agents: [row("A", "idle"), row("B", "parked")] });
+    // Sent before agents.list answered, read after its answer: the snapshot holds it, or something newer.
+    view = reduce(view, ompxEvent("agents.updated", { seq: 4, agents: [row("A", "running")], removed: ["B"] }));
+    expect(statuses(view)).toEqual([
+      ["A", "idle"],
+      ["B", "parked"],
+    ]);
+
+    view = reduce(
+      view,
+      ompxEvent("agents.updated", { seq: 5, agents: [row("C", "running"), row("A", "parked")], removed: ["B"] }),
+    );
+    expect(statuses(view)).toEqual([
+      ["A", "parked"],
+      ["C", "running"],
+    ]);
+    expect(view.agentsSeq).toBe(5);
+
+    // A companion an earlier app launched sends the whole roster instead.
+    view = reduce(view, ompxEvent("agents.changed", { agents: [row("D", "idle")] }));
+    expect(statuses(view)).toEqual([["D", "idle"]]);
   });
 
   test("message.appended shows a user execution once, and a reseed merges it", () => {

@@ -257,7 +257,7 @@ export class FakeRun {
           loop: this.loop,
         };
       case "agents.list":
-        return { agents: [] };
+        return { seq: 0, agents: [] };
       default:
         return {};
     }

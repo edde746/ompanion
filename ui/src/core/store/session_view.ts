@@ -32,8 +32,10 @@ export interface SessionView {
   readonly commands: readonly SlashCommand[];
   /** Task subagents, from `subagent_*` frames (after `set_subagent_subscription`) and `get_subagents`. */
   readonly subagents: readonly Subagent[];
-  /** Agent registry snapshot from the companion (`agents.changed`, `agents.list`). */
+  /** Agent registry rows from the companion (`agents.list`, then `agents.updated`), in no particular order. */
   readonly agents: readonly AgentRow[];
+  /** `seq` of the newest companion roster `agents` holds: the `agents.list` snapshot's or a later `agents.updated`. */
+  readonly agentsSeq: number;
   /** Transcript rows in display order. */
   readonly transcript: readonly TranscriptItem[];
   /**
@@ -108,6 +110,7 @@ export function sessionView(fields: Partial<SessionView> = {}): SessionView {
     commands: [],
     subagents: [],
     agents: [],
+    agentsSeq: 0,
     transcript: [],
     historyLength: 0,
     stateStale: false,

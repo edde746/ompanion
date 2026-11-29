@@ -994,6 +994,7 @@ function carryOver(view: SessionView): SessionView {
     commandOutputs: view.commandOutputs,
     commands: view.commands,
     agents: view.agents,
+    agentsSeq: view.agentsSeq,
     nextSeq: view.nextSeq,
     settledRequestIds: view.settledRequestIds,
   });

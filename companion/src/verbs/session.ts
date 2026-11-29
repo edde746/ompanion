@@ -41,7 +41,7 @@ import { slimTree } from "./session/tree.ts";
 /** Wire contract: docs/contracts/ompx.md, sections `sessions.list` through `loop.disable`. */
 
 export const sessionEvents: readonly string[] = [
-	"agents.changed",
+	"agents.updated",
 	"session.changed",
 	"exec.chunk",
 	"message.appended",

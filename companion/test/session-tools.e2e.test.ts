@@ -79,7 +79,7 @@ function agent(data: unknown, id: string): AgentRow | undefined {
 }
 
 describe("subagents", () => {
-	test("a task spawn shows up in the roster and agents.changed, then parks when idle", async () => {
+	test("a task spawn shows up in the roster and agents.updated, then parks when idle", async () => {
 		const since = omp.mark();
 		await omp.fake.enqueue([
 			{ steps: [{ toolCall: { name: "task", arguments: { i: "Delegating", agent: "task", name: "Helper", task: "Say hi" } } }] },
@@ -89,12 +89,15 @@ describe("subagents", () => {
 		const response = await omp.command({ type: "prompt", message: "delegate a greeting" });
 		await omp.waitFor(frame => frame.type === "prompt_result" && frame.id === response.id, { since });
 		expect(agent(await omp.call("agents.list"), "Helper")).toMatchObject({ kind: "sub", parentId: "Main" });
-		const parked = await omp.waitEvent("agents.changed", {
+		const parked = await omp.waitEvent("agents.updated", {
 			since,
 			where: data => agent(data, "Helper")?.status === "parked",
 		});
-		expect(agent(parked.data, "Main")).toMatchObject({ kind: "main" });
 		expect(parked.callId).toBeUndefined();
+		// The event carries what changed; agents.list has every agent, and the seq of the newest event.
+		const roster = (await omp.call("agents.list")) as { seq: number; agents: AgentRow[] };
+		expect(agent(roster, "Main")).toMatchObject({ kind: "main" });
+		expect(roster.seq).toBeGreaterThanOrEqual((parked.data as { seq: number }).seq);
 	});
 
 	test("revive brings a parked agent back; steer prompts an idle agent and steers a running one", async () => {

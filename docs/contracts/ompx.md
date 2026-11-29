@@ -410,23 +410,30 @@ form is left to the machine's temp cleanup, as omp leaves it.
 
 ### agents.list
 
-`args: {}` → `result: {agents: AgentRow[]}`. `AgentRow` is omp's registry `AgentRef` without the live
-session: `{id, displayName, kind: "main" | "sub" | "advisor", parentId?: string, status: "running" | "idle" |
-"parked" | "aborted", sessionFile: string | null, createdAt: number, lastActivity: number, activity?: string,
-history?: {agent?, modelRole?, resolvedModel?, resolvedModelIsFallback?, metrics?, readOnly?, outputPath?,
-patchPath?, branchName?, nestedPatchPaths?}, lifecycle?: {responseAt?, acceptedAt?, terminalAt?}}`.
-`createdAt` and `lastActivity` are epoch ms but not always whole: a parked subagent read back from its transcript
-takes `lastActivity` from the file's `mtimeMs`, and `createdAt` from `birthtimeMs` when the transcript has no
-timestamp.
+`args: {}` → `result: {seq: number, agents: AgentRow[]}`: every agent of the registry, and the `seq` of the last
+`agents.updated`. `AgentRow` is the part of omp's registry `AgentRef` the Agent Hub shows: `{id, displayName, kind:
+"main" | "sub" | "advisor", parentId?: string, status: "running" | "idle" | "parked" | "aborted", sessionFile: string
+| null, createdAt: number, lastActivity: number, activity?: string, history?: {agent?, resolvedModel?, metrics?}}`.
+`activity` is cut to 200 UTF-16 code units, the last one `…`: a parked agent's is its task, which omp keeps up to
+1,000 characters. `createdAt` and `lastActivity` are epoch ms but not always whole: a parked subagent read back from
+its transcript takes `lastActivity` from the file's `mtimeMs`, and `createdAt` from `birthtimeMs` when the transcript
+has no timestamp.
 
 The registry is process-wide; omp itself registers a session's earlier subagents only when a task spawns or `agent://`
 or `history://` is read. The companion registers the subagent and advisor transcripts of the session omp opens with
 (the main session's `session_start`) and of every session it switches to (`session_switch`: new, resume, fork), the
 way the TUI agent hub does when opened: `parked` rows (`aborted` for a killed one), then each transcript's `metrics`.
-The scan runs in the background, so an `agents.list` answered meanwhile lacks them; they arrive by `agents.changed`.
+The scan runs in the background, so an `agents.list` answered meanwhile lacks them; they arrive by `agents.updated`.
 
-Event `agents.changed {agents: AgentRow[]}`, no `callId`: the whole roster, at most every 100 ms after
-registry changes. Advisors are listed read-only, as in the TUI agent hub.
+Event `agents.updated {seq: number, agents: AgentRow[], removed: string[]}`, no `callId`: at most every 100 ms after
+registry changes, the rows of the agents that changed since the previous event and the ids of those the registry
+dropped. `seq` counts the events of the process from 1. `agents.list` answers with the registry as it is, so a device
+seeded from it skips every event up to its `seq` and applies the later ones, which may repeat a change the snapshot
+already holds. Advisors are listed read-only, as in the TUI agent hub.
+
+A run keeps the companion it was launched with, so the app also handles the earlier one, whose `hello` lists the
+event `agents.changed` instead: its `agents.list` has no `seq`, and `agents.changed {agents: AgentRow[]}` carries the
+whole roster, each row with every field of `AgentRef` but the session.
 
 ### subagent.steer
 

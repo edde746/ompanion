@@ -406,9 +406,10 @@ export function withSubagents(view: SessionView, snapshots: readonly JsonObject[
 
 /**
  * Applies a companion snapshot: the result of `state.snapshot` (`{pause, queue, requests, goal, loop}`) or
- * `agents.list` (`{agents}`); an absent key leaves that part of [view] alone. `requests` lists every open companion
- * request, so open companion requests it omits are closed. `goal` and `loop` are null while off, and replace what the
- * view carried over from before a resync, such as the goal of the session it left.
+ * `agents.list` (`{seq, agents}`; a companion an earlier app launched sends no `seq`); an absent key leaves that part
+ * of [view] alone. `requests` lists every open companion request, so open companion requests it omits are closed.
+ * `goal` and `loop` are null while off, and replace what the view carried over from before a resync, such as the goal
+ * of the session it left.
  */
 export function withCompanionSnapshot(view: SessionView, snapshot: JsonObject): SessionView {
   let next = view;
@@ -417,7 +418,7 @@ export function withCompanionSnapshot(view: SessionView, snapshot: JsonObject): 
   const queue = optObject(snapshot, "queue");
   if (queue !== undefined) next = { ...next, queue: decodeQueue(queue) };
   const agents = optObjects(snapshot, "agents");
-  if (agents !== undefined) next = { ...next, agents: decodeAgents(agents) };
+  if (agents !== undefined) next = { ...next, agents: decodeAgents(agents), agentsSeq: optInt(snapshot, "seq") ?? 0 };
   if ("goal" in snapshot) next = { ...next, goal: decodeGoal(optObject(snapshot, "goal")) };
   if ("loop" in snapshot) next = { ...next, loop: decodeLoop(optObject(snapshot, "loop")) };
   const requests = optObjects(snapshot, "requests");
@@ -1091,7 +1092,10 @@ function companionFrame(view: SessionView, frame: JsonObject): SessionView {
           return pauseChanged(view, data());
         case "queue.changed":
           return { ...view, queue: decodeQueue(data()) };
+        case "agents.updated":
+          return agentsUpdated(view, data());
         case "agents.changed":
+          // The whole roster, from a companion an earlier app launched; this one sends agents.updated.
           return { ...view, agents: decodeAgents(objects(data(), "agents")) };
         case "request.settled":
           return dismissRequest(view, string(data(), "id"));
@@ -1182,6 +1186,25 @@ function loopConditionUntil(condition: JsonObject): boolean {
   if (kind === "while") return false;
   if (kind === "until") return true;
   throw new FormatException(`"kind": unknown loop condition "${kind}"`);
+}
+
+/**
+ * Applies `agents.updated`: the rows of the agents that changed since the companion's previous event, and the ids of
+ * those it dropped. An event the view already holds, at or below the `seq` of the `agents.list` snapshot it seeded
+ * from, changes nothing.
+ */
+function agentsUpdated(view: SessionView, data: JsonObject): SessionView {
+  const seq = integer(data, "seq");
+  if (seq <= view.agentsSeq) return view;
+  const changed = new Map(decodeAgents(objects(data, "agents")).map((row) => [row.id, row]));
+  const removed = new Set(strings(data, "removed"));
+  const agents: AgentRow[] = [];
+  for (const row of view.agents) {
+    if (removed.has(row.id)) continue;
+    agents.push(changed.get(row.id) ?? row);
+    changed.delete(row.id);
+  }
+  return { ...view, agents: [...agents, ...changed.values()], agentsSeq: seq };
 }
 
 function decodeAgents(agents: readonly JsonObject[]): AgentRow[] {
