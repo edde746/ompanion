@@ -1,11 +1,12 @@
-ompanion 2.2.1 fixes the app with omp 18.21 and later, up to omp 19.1.1, which it now installs on a machine that lacks omp. It still works with omp 18.3.1 and later.
+ompanion 2.3.0 puts a machine's omp configuration on its machine page, shows command output as readable blocks, and stays responsive in sessions with thousands of subagents. It works with omp 18.3.1 and later and installs omp 19.1.1 on a machine that lacks it.
 
-Fixed
-- With omp 18.21.0 or later, the ask tool's questions never reached the app: the tool failed at once and the agent went on without an answer. They show in the chat again
-- With omp 18.21.0 or later, a session that sat idle for the idle-exit time ended with an error instead of stopping cleanly
-- With omp 19, tool cards, approvals and the Agent Hub lost the one-line description of what each tool call is for. The app turns it back on while omp's Intent Tracing setting is unset
-- Switching from a session with a goal to one without left the goal tool on
-- The notification of a run whose retry failed before it started names that failure
+New
+- The machine page holds omp's configuration: next to the Machine section, a strip opens omp's Settings, Model roles, Providers, MCP servers, Plugins, Skills and Stats on the same page. The separate Configure screen is gone
+- Command output shows each output as its own block: a line framed by rules reads as a heading, and web addresses are links. Copy copies the shown outputs as plain text
 
 Changed
-- The app installs omp 19.1.1 on a machine that lacks omp (was 18.16.0)
+- Sessions with thousands of subagents no longer flood the app: only the agents that changed are sent, not the whole roster on every change. A run started by an earlier version keeps sending the whole roster until it ends
+- Typing no longer stutters while a session streams a lot of data
+
+Fixed
+- A run on a Windows machine whose omp exited on its own stayed attached to the dead omp, and prompts sent to it were lost; the run now ends

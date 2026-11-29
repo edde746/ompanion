@@ -1,0 +1,1 @@
+ompanion 2.3.0 puts omp's configuration on each machine's page and shows command output as blocks with headings and links. Sessions with thousands of subagents no longer flood the app: only the agents that changed are sent, not the whole roster. A run on a Windows machine whose omp exited on its own now ends instead of losing prompts. Works with omp 18.3.1 and later.
