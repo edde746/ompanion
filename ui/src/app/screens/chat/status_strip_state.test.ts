@@ -7,7 +7,8 @@ import { type RunState, runStateStatus, type SessionView, sessionView } from "..
 import { deferred } from "../../../deferred";
 import { FakeLiveSession } from "../../../test/live_session";
 import { t } from "../../i18n/i18n";
-import { latestOutputSeq, newerThan, seqRestarts, StopMarks, stripChips } from "./status_strip_state";
+import { latestOutputSeq, newerThan, outputLines, seqRestarts, StopMarks, stripChips } from "./status_strip_state";
+import { plainAnsiStyle } from "./transcript/ansi";
 
 test("a command output that arrives after the chat opened shows", () => {
   const opened = reduce(sessionView(), { type: "command_output", text: "seen before the chat opened" });
@@ -34,6 +35,38 @@ test("a fresh reattach, which numbers the same session's view from 0 again, star
   session.emit(output(session.view));
   flush();
   expect(restarts()).toBe(1);
+});
+
+test("a command output's ruled title is a heading, its web addresses links without the punctuation around", () => {
+  const url = "https://mcp.example.com/authorize?response_type=code&client_id=mcp-5388c645&state=c81056";
+  const text = [
+    "━━━ OAuth Authorization Required ━━━",
+    "Opening your browser to authorize. If it did not open:",
+    url,
+    "",
+    "Docs: \u001b[1mhttps://example.com/docs\u001b[0m (see https://example.com/faq).",
+    "",
+  ].join("\n");
+  const lines = outputLines(text);
+  expect(
+    lines.map((line) =>
+      line.kind === "heading"
+        ? { heading: line.text }
+        : line.pieces.map((piece) => (piece.kind === "link" ? { link: piece.url } : piece.text)),
+    ),
+  ).toEqual([
+    { heading: "OAuth Authorization Required" },
+    ["Opening your browser to authorize. If it did not open:"],
+    [{ link: url }],
+    [],
+    ["Docs: ", { link: "https://example.com/docs" }, " (see ", { link: "https://example.com/faq" }, ")."],
+  ]);
+  // A link keeps the style of the text it sits in.
+  expect(lines[4]?.kind === "line" && lines[4].pieces[1]).toEqual({
+    kind: "link",
+    url: "https://example.com/docs",
+    style: { ...plainAnsiStyle, bold: true },
+  });
 });
 
 test("Stopped shows after a stop and then leaves the strip", async () => {

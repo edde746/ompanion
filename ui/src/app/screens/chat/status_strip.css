@@ -116,4 +116,40 @@
   flex-direction: column-reverse;
   max-height: 240px;
   overflow-y: auto;
+  /* The card's 4 px suit the header's buttons; the text keeps 12 px on both sides. */
+  padding-right: 8px;
+}
+
+.command-outputs-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* An empty line keeps its height: --code's line height. */
+.command-outputs-line {
+  min-height: 1.4em;
+}
+
+.command-outputs-heading {
+  font-weight: 600;
+}
+
+.command-outputs-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: top;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--on-surface);
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--on-surface-variant-rgb) / 0.5);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .command-outputs-link:hover {
+    color: var(--on-surface-variant);
+  }
 }

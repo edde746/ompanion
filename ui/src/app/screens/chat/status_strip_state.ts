@@ -13,6 +13,7 @@ import {
 } from "../../../core/store/session_view";
 import { t } from "../../i18n/i18n";
 import { sessionViewSelector } from "../../sessions/session_view_builder";
+import { type AnsiRun, type AnsiStyle, parseAnsi } from "./transcript/ansi";
 
 /** How long Stopped shows after a stop. */
 export const stoppedForMs = 4000;
@@ -103,6 +104,53 @@ export function latestOutputSeq(view: SessionView): number {
 /** The notices or command outputs after `seq`, the last one shown or dismissed. */
 export function newerThan<T extends { readonly seq: number }>(items: readonly T[], seq: number): T[] {
   return items.filter((item) => item.seq > seq);
+}
+
+/** A line of command output: a title between rules, or styled text with its web addresses apart. */
+export type OutputLine =
+  | { readonly kind: "heading"; readonly text: string }
+  | { readonly kind: "line"; readonly pieces: readonly OutputPiece[] };
+
+export type OutputPiece =
+  | { readonly kind: "text"; readonly text: string; readonly style: AnsiStyle }
+  | { readonly kind: "link"; readonly url: string; readonly style: AnsiStyle };
+
+/** A title framed by rules, as omp heads a block of output: `━━━ OAuth Authorization Required ━━━`. */
+const ruledTitle = /^\s*[━─═]{3,}\s+(\S.*?)\s+[━─═]{3,}\s*$/;
+
+/** A web address, without the punctuation of the sentence or brackets around it. */
+const webAddress = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}]/g;
+
+/** `text`'s lines with their ANSI styles applied; a trailing newline adds no empty line. */
+export function outputLines(text: string): OutputLine[] {
+  let line: AnsiRun[] = [];
+  const lines = [line];
+  for (const run of parseAnsi(text)) {
+    run.text.split("\n").forEach((part, index) => {
+      if (index > 0) {
+        line = [];
+        lines.push(line);
+      }
+      if (part !== "") line.push({ text: part, style: run.style });
+    });
+  }
+  if (lines.length > 1 && line.length === 0) lines.pop();
+  return lines.map((runs): OutputLine => {
+    const title = ruledTitle.exec(runs.map((run) => run.text).join(""))?.[1];
+    return title === undefined ? { kind: "line", pieces: runs.flatMap(linkPieces) } : { kind: "heading", text: title };
+  });
+}
+
+function linkPieces(run: AnsiRun): OutputPiece[] {
+  const pieces: OutputPiece[] = [];
+  let from = 0;
+  for (const match of run.text.matchAll(webAddress)) {
+    if (match.index > from) pieces.push({ kind: "text", text: run.text.slice(from, match.index), style: run.style });
+    pieces.push({ kind: "link", url: match[0], style: run.style });
+    from = match.index + match[0].length;
+  }
+  if (from < run.text.length) pieces.push({ kind: "text", text: run.text.slice(from), style: run.style });
+  return pieces;
 }
 
 /**

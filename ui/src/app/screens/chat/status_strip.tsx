@@ -1,6 +1,7 @@
 // Port of lib/screens/chat/status_strip.dart: the run state line under the header, extension widgets, builtin command
 // output and the session's toasts.
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { call } from "../../../bridge";
 import type { LiveSession } from "../../../core/session/live_session";
 import { type ExtensionWidget, runStateStatus, type WidgetPlacement } from "../../../core/store/session_view";
 import { t } from "../../i18n/i18n";
@@ -12,19 +13,21 @@ import { Icon } from "../../widgets/icon";
 import { showSnackBar } from "../../widgets/snackbar";
 import * as Symbols from "../../widgets/symbols";
 import { tooltip } from "../../widgets/tooltip";
+import { openExternalLink } from "../external_links";
 import "./status_strip.css";
 import {
   latestOutputSeq,
   newerThan,
   noticeIsError,
   noticeText,
+  outputLines,
   placedWidgets,
   seqRestarts,
   type StripChip,
   StopMarks,
   stripChips,
 } from "./status_strip_state";
-import { ansiRunStyle, parseAnsi } from "./transcript/ansi";
+import { type AnsiStyle, ansiRunStyle, parseAnsi } from "./transcript/ansi";
 
 /** Ticks when a stop's time is up, so the strips showing it update. */
 const [stopEnded, setStopEnded] = createSignal(0);
@@ -150,12 +153,17 @@ export function CommandOutputs(props: { readonly session: LiveSession }) {
     return latestOutputSeq(props.session.view);
   });
   const shown = createMemo(() => newerThan(outputs(), dismissedThrough()));
+  const copy = () => {
+    const text = shown().map((output) => parseAnsi(output.text).map((run) => run.text).join("")).join("\n");
+    void call("shell.clipboardWrite", { text });
+  };
   return (
     <Show when={shown().at(-1)}>
       {(last) => (
         <Card class="command-outputs">
           <div class="command-outputs-header">
             <span class="command-outputs-title">{t.chat.commandOutput}</span>
+            <IconButton icon={Symbols.content_copy} iconSize={18} tooltip={t.common.copy} onClick={copy} />
             <IconButton
               icon={Symbols.close}
               iconSize={18}
@@ -164,13 +172,58 @@ export function CommandOutputs(props: { readonly session: LiveSession }) {
             />
           </div>
           <div class="command-outputs-scroll">
-            <div class="command-outputs-text">
-              <AnsiText text={shown().map((output) => output.text).join("\n")} />
+            <div class="command-outputs-entries">
+              <For each={shown()}>{(output) => <OutputText text={output.text} />}</For>
             </div>
           </div>
         </Card>
       )}
     </Show>
+  );
+}
+
+/** One command's output: its lines, a title between rules as a heading, web addresses as links. */
+function OutputText(props: { readonly text: string }) {
+  return (
+    <div class="command-outputs-text">
+      <For each={outputLines(props.text)}>
+        {(line) =>
+          line.kind === "heading" ? (
+            <div class="command-outputs-heading">{line.text}</div>
+          ) : (
+            <div class="command-outputs-line">
+              <For each={line.pieces}>
+                {(piece) =>
+                  piece.kind === "link" ? (
+                    <OutputLink url={piece.url} style={piece.style} />
+                  ) : (
+                    <span style={ansiRunStyle(piece.style)}>{piece.text}</span>
+                  )
+                }
+              </For>
+            </div>
+          )
+        }
+      </For>
+    </div>
+  );
+}
+
+/** A web address on one line, cut with `…`; the whole of it in its tooltip. */
+function OutputLink(props: { readonly url: string; readonly style: AnsiStyle }) {
+  return (
+    <a
+      class="command-outputs-link"
+      href={props.url}
+      style={ansiRunStyle(props.style)}
+      ref={tooltip(() => props.url)}
+      onClick={(event) => {
+        event.preventDefault();
+        void openExternalLink(props.url);
+      }}
+    >
+      {props.url}
+    </a>
   );
 }
 
