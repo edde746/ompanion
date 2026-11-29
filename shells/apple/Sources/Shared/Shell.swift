@@ -171,7 +171,12 @@ final class Shell: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     }
 
     private func deliver(_ message: String) {
-        webView.evaluateJavaScript("window.ompCore.receive(" + message + ")") { _, error in
+        // The core's message is a bridged NSString: Swift's + copies it one UTF-16 unit at a time (15 ms per MiB,
+        // measured) and WebKit counts the result's UTF-16 units again; NSMutableString copies whole buffers.
+        let script = NSMutableString(string: "window.ompCore.receive(")
+        script.append(message)
+        script.append(")")
+        webView.evaluateJavaScript(script as String) { _, error in
             // Messages emitted before the page defined window.ompCore, or while it reloads, are dropped
             // (docs/contracts/bridge.md).
             if let error {
