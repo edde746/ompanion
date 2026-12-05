@@ -1,12 +1,13 @@
-ompanion 2.3.0 puts a machine's omp configuration on its machine page, shows command output as readable blocks, and stays responsive in sessions with thousands of subagents. It works with omp 18.3.1 and later and installs omp 19.1.1 on a machine that lacks it.
-
-New
-- The machine page holds omp's configuration: next to the Machine section, a strip opens omp's Settings, Model roles, Providers, MCP servers, Plugins, Skills and Stats on the same page. The separate Configure screen is gone
-- Command output shows each output as its own block: a line framed by rules reads as a heading, and web addresses are links. Copy copies the shown outputs as plain text
-
-Changed
-- Sessions with thousands of subagents no longer flood the app: only the agents that changed are sent, not the whole roster on every change. A run started by an earlier version keeps sending the whole roster until it ends
-- Typing no longer stutters while a session streams a lot of data
+ompanion 2.3.1 makes the app work with omp 19.2 and later, up to omp 19.4.4, which it now installs on a machine that lacks omp. It still works with omp 18.3.1 and later.
 
 Fixed
-- A run on a Windows machine whose omp exited on its own stayed attached to the dead omp, and prompts sent to it were lost; the run now ends
+- With omp 19.2.0 or later, omp refused to load the app's extension: the ask tool's questions never reached the app, and goals, loops, the message queue and omp's settings in the app did not work either. They work again
+- With omp 19.4.0 or later, /guided-goal failed instead of starting the goal interview
+- With omp 19.4.2 or later, a model tagged with ^ showed in the sent message as its ^provider/id text instead of its chip
+
+New
+- Questions from omp 19.4's ask tool can hold yes/no cards, answered Yes, No or Skip, and Mermaid diagrams, drawn as text the way omp's terminal draws them. Highlighted text in a question shows highlighted
+- With omp 19.2.0 or later, an answer that breaks a field's rule (a number out of range, a pattern) shows why and is sent anyway, as omp's terminal does
+
+Changed
+- The app installs omp 19.4.4 on a machine that lacks omp (was 19.1.1)

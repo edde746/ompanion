@@ -1,0 +1,1 @@
+ompanion 2.3.1 works with omp 19.2 and later again: omp refused to load the app's extension, so the ask tool's questions, goals, loops and the message queue failed. /guided-goal works with omp 19.4, and a tagged model shows as its chip. Questions can hold yes/no cards and Mermaid diagrams. Installs omp 19.4.4 on a machine that lacks it; works with omp 18.3.1 and later.
