@@ -7,9 +7,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import * as fs from "node:fs";
 import { Cleanups } from "../../test/cleanups";
 import { localLink, useCore } from "../../test/core";
-import { FakeProvider } from "../../test/omp";
+import { FakeProvider, testedOmpVersion } from "../../test/omp";
 import { answers, DevMachine, idle, prompts, viewWhere } from "../../test/session";
 import { detachedRunLive } from "../channel/detached_run";
+import { compareOmpVersions } from "../host/probe";
 import { shQuote } from "../host/scripts";
 import type { HostProcess } from "../transport/host_link";
 import { decodeLines } from "../transport/line_channel";
@@ -187,41 +188,47 @@ test("a session another omp process holds is read, and never written by a second
   await ours.detach();
 }, 300_000);
 
-test("a run of the app that another omp wrote past is stale: it is stopped, never attached", async () => {
-  const path = await closedSession("device-a");
-  // Device A resumes the session and leaves: the app's run stays alive, idle, with the file as it was.
-  const first = runtime("device-a");
-  const stale = await first.open({ kind: "ResumeSession", sessionPath: path });
-  const staleRunId = stale.runId;
-  await stale.detach();
+// omp 19.4.0 and later never write past a live run: a second omp that resumes a session another omp holds continues it
+// in a new file.
+test.skipIf(compareOmpVersions(testedOmpVersion, "19.4.0") >= 0)(
+  "a run of the app that another omp wrote past is stale: it is stopped, never attached",
+  async () => {
+    const path = await closedSession("device-a");
+    // Device A resumes the session and leaves: the app's run stays alive, idle, with the file as it was.
+    const first = runtime("device-a");
+    const stale = await first.open({ kind: "ResumeSession", sessionPath: path });
+    const staleRunId = stale.runId;
+    await stale.detach();
 
-  // Another omp resumes the same file, runs a turn and stays at its prompt, holding the file.
-  await fake.enqueue([{ steps: [{ text: "Written elsewhere" }] }]);
-  const settled = deferred<void>();
-  const process = await foreignOmp(path, (line, foreign) => {
-    if (line.includes('"type":"ready"')) send(foreign, { id: "turn", type: "prompt", message: "foreign prompt" });
-    if (line.includes('"type":"session_settled"')) settled.resolve();
-  });
-  await settled.promise;
+    // Another omp resumes the same file, runs a turn and stays at its prompt, holding the file.
+    await fake.enqueue([{ steps: [{ text: "Written elsewhere" }] }]);
+    const settled = deferred<void>();
+    const process = await foreignOmp(path, (line, foreign) => {
+      if (line.includes('"type":"ready"')) send(foreign, { id: "turn", type: "prompt", message: "foreign prompt" });
+      if (line.includes('"type":"session_settled"')) settled.resolve();
+    });
+    await settled.promise;
 
-  const second = runtime("device-b");
-  const held = await second.open({ kind: "ResumeSession", sessionPath: path });
-  // The foreign omp holds the file; the stale run must not be attached.
-  expect(held).toBeInstanceOf(ExternalSession);
-  expect(prompts(held.view)).toContain("foreign prompt");
-  // The stale run would write its old history over the other omp's turns.
-  expect((await second.listRuns()).filter((run) => run.id === staleRunId && detachedRunLive(run))).toEqual([]);
-  await held.detach();
+    const second = runtime("device-b");
+    const held = await second.open({ kind: "ResumeSession", sessionPath: path });
+    // The foreign omp holds the file; the stale run must not be attached.
+    expect(held).toBeInstanceOf(ExternalSession);
+    expect(prompts(held.view)).toContain("foreign prompt");
+    // The stale run would write its old history over the other omp's turns.
+    expect((await second.listRuns()).filter((run) => run.id === staleRunId && detachedRunLive(run))).toEqual([]);
+    await held.detach();
 
-  process.kill();
-  await process.exit;
-  await eventually(() => holdersOf(path).length === 0);
-  const ours = await second.open({ kind: "ResumeSession", sessionPath: path });
-  expect(ours).not.toBeInstanceOf(ExternalSession);
-  expect(ours.runId).not.toBe(staleRunId);
-  expect(prompts(ours.view)).toEqual(expect.arrayContaining(["Start a session", "foreign prompt"]));
-  await ours.detach();
-}, 300_000);
+    process.kill();
+    await process.exit;
+    await eventually(() => holdersOf(path).length === 0);
+    const ours = await second.open({ kind: "ResumeSession", sessionPath: path });
+    expect(ours).not.toBeInstanceOf(ExternalSession);
+    expect(ours.runId).not.toBe(staleRunId);
+    expect(prompts(ours.view)).toEqual(expect.arrayContaining(["Start a session", "foreign prompt"]));
+    await ours.detach();
+  },
+  300_000,
+);
 
 test("a run of the app whose file another process holds is not attached, even before that process writes", async () => {
   // Device A resumes the session, runs a turn and leaves: the run's omp stays alive, idle, and holds the file from

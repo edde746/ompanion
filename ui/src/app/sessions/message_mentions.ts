@@ -21,7 +21,8 @@ export interface MessageMention {
 }
 
 /**
- * A model the user tagged with `^provider/id`, as omp writes it into the message: `<model agent="m1" name="…"/>`.
+ * A model the user tagged with `^provider/id`, as a user message's text has it: `<model agent="m1" name="…"/>` (omp
+ * writes it before 19.4.2; `decodeMessage` puts it back from the message's rich text after).
  * `agent` is the pseudonym `task` and eval's `agent()` take to spawn a subagent on that model.
  */
 export interface MessageModel {

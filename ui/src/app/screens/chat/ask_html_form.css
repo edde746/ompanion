@@ -46,6 +46,14 @@
   font-variant-ligatures: none;
 }
 
+/* `<mark>`: the tone the sidebar search marks a match with, no colour (docs/design.md, rule 2). */
+.ask-html-form-mark {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: rgb(var(--on-surface-rgb) / 0.22);
+  color: inherit;
+}
+
 .ask-html-form-list {
   display: flex;
   flex-direction: column;
@@ -157,4 +165,14 @@
   color: var(--error);
   font: var(--body-small);
   letter-spacing: var(--body-small-tracking);
+}
+
+/* omp 19.2.0 and later take an answer that breaks a field's rules: what breaks is a warning there, not an error. */
+.ask-html-form-flagged .ask-html-form-error {
+  color: var(--warning);
+}
+
+/* A card's answer hugs its segments instead of stretching across the column. */
+.ask-html-form-verdict {
+  display: flex;
 }

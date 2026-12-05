@@ -31,7 +31,9 @@ From omp 18.4.9 a session file has one owner, and another omp process moves to a
   name. macOS and other Unix: `flock` on the sidecar file `.<file>.jsonl.owner.lock`, which stays on disk. The OS
   frees the lock when the process exits; omp also frees it when it closes the session or switches to another file.
 - **The claim.** Opening or resuming a file claims nothing; the first write does. An omp that resumed a file and has
-  not written does not own it, and the first process to write does.
+  not written does not own it, and the first process to write does. From omp 19.4.0 opening or resuming a file claims
+  it: an idle omp that only resumed the file owns it, and another omp that resumes it continues in a new file
+  (measured with omp 19.4.0 to 19.4.4 on macOS, 2026-12-05).
 - **The move.** At each write, an omp without the lease tries to take it. A free lease is taken, so a writer
   continues in the file once the owner exited. A lease another process holds (reason `open-elsewhere`) leaves the file
   untouched: omp continues as a new session in a sibling `<timestamp>_<new id>.jsonl` in the same directory, with a new
@@ -72,7 +74,7 @@ independent questions and either one names a writer:
    omp opens this descriptor (`O_WRONLY | O_CREAT | O_APPEND`) at its first append after it opened or rewrote the
    file, and closes it when it rewrites the file, switches sessions or exits (`session-storage.ts`,
    `session-manager.ts`, omp 18.3.1). An idle omp at its prompt after a turn holds it; an omp that resumed the file
-   and has not appended does not.
+   and has not appended does not, before omp 19.4.0. From 19.4.0 omp opens it as it opens or resumes the session.
 2. **Terminal breadcrumb.** omp writes `<agentDir>/terminal-sessions/<terminal id>` with the session file on its
    second line whenever it opens a session (`session-paths.ts`, `writeTerminalBreadcrumb`). The app reads every
    profile's directory (`<agentDir>`, and the one the file's own path names) and keeps a crumb whose line 2 is this
@@ -95,10 +97,10 @@ lock the app out of a session it could own. Only a crumb with a live omp on its 
 | none | no | launch its own run (`--session <file>`) |
 
 The app's own live run for the file (`~/.ompanion/run/*/meta.json`, `listRuns`) is looked up before the probe, and
-its omp (`omp.pid`) is left out of the holders (`runPid`): it holds the file after its first append, from this
-device's launch or another's. The probe runs before that run is attached, so a writer wins over the run even before
-it writes. The launch itself re-checks under the machine's launch lock, so two devices race into the same run and
-never into a second writer.
+its omp (`omp.pid`) is left out of the holders (`runPid`): it holds the file after its first append (from omp 19.4.0,
+from its start), from this device's launch or another's. The probe runs before that run is attached, so a writer wins
+over the run even before it writes. The launch itself re-checks under the machine's launch lock, so two devices race
+into the same run and never into a second writer.
 
 ## A run of the app that another process wrote past
 
@@ -107,7 +109,8 @@ same file later appends turns this run never sees, and the run's omp holds no wr
 (omp opens it on its first append), so nothing stops the terminal. Attaching to that run shows the old history, and a
 prompt there continues from the old leaf. With omp 18.4.9 or later in both processes this happens only when the run
 had not written to the file before the other process did: a run that wrote first owns the file, and the other process
-moves to a new file at its first write.
+moves to a new file at its first write. With omp 19.4.0 or later in both it does not happen: the run owns the file
+from its start.
 
 `open(ResumeSession)` therefore never keeps such a run. When the probe finds a writer, the run's history is stale or
 will be at that writer's next append or exit record, so it is not attached. When the probe finds nobody, the attach

@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import { FormatException, type JsonObject } from "../../../core/rpc/json_fields";
 import { t } from "../../i18n/i18n";
+import { AppSegmented } from "../../widgets/app_segmented";
 import { AppSelect } from "../../widgets/app_select";
 import { FilledButton, TextButton } from "../../widgets/button";
 import { showImageViewer } from "../../widgets/image_viewer";
@@ -11,13 +12,15 @@ import { TextField, type TextFieldProps } from "../../widgets/text_field";
 import { ChoiceHint, ChoiceOptions, ChoiceRow, OtherRow } from "./ask_form";
 import "./ask_html_form.css";
 import {
+  type CardVerdict,
   chooseOption,
   chooseOther,
   chosenCount,
   type FieldDraft,
   type FieldError,
-  type FormBlock,
+  type FormCard,
   type FormChoice,
+  type FormContent,
   type FormInput,
   type FormSpan,
   type HtmlForm,
@@ -37,7 +40,9 @@ type FieldUpdate = (draft: FieldDraft) => FieldDraft;
 
 /**
  * The form's sections in document order: each `<fieldset>`'s legend over its text, lists, tables, preformatted text,
- * pictures and fields. Submit checks every field by omp's rules first and shows what fails under each field.
+ * pictures and fields; then its cards, each with its content and its answer. Before omp 19.2.0 Submit checks every
+ * field by omp's rules first and shows what fails under each field; from 19.2.0 (`flagRules`) a field the user changed
+ * shows what breaks its rules as a warning, and Submit sends the answer anyway.
  */
 export function AskHtmlForm(props: {
   readonly params: { readonly [key: string]: unknown };
@@ -74,18 +79,24 @@ export function AskHtmlForm(props: {
   }
   if (draft.form.length === 0) draft.form = htmlFormDrafts(form);
   const [answers, setAnswers] = createSignal(draft.form);
-  // Errors show once Submit found one, then follow every change.
+  // Errors show once Submit found one, then follow every change; flagged rules show for every field the user changed.
   const [checked, setChecked] = createSignal(false);
-  const errors = createMemo(() => (checked() ? htmlFormErrors(form, answers()) : []));
+  const [changed, setChanged] = createSignal<ReadonlySet<number>>(new Set());
+  const errors = createMemo(() => {
+    if (!form.flagRules) return checked() ? htmlFormErrors(form, answers()) : [];
+    const shown = changed();
+    return htmlFormErrors(form, answers()).map((error, index) => (shown.has(index) ? error : undefined));
+  });
   const fieldIndex = new Map(form.fields.map((field, index) => [field, index] as const));
   let body: HTMLDivElement | undefined;
   // The draft is the source of truth: a signal read in a handler returns its last committed value.
   const change = (index: number, update: FieldUpdate) => {
     draft.form = draft.form.map((answer, at) => (at === index ? update(answer) : answer));
     setAnswers(draft.form);
+    setChanged((current) => (current.has(index) ? current : new Set([...current, index])));
   };
   const submit = () => {
-    const first = htmlFormErrors(form, draft.form).findIndex((error) => error !== undefined);
+    const first = form.flagRules ? -1 : htmlFormErrors(form, draft.form).findIndex((error) => error !== undefined);
     if (first < 0) {
       props.onSubmit(htmlFormSubmit(form, draft.form));
       return;
@@ -112,7 +123,7 @@ export function AskHtmlForm(props: {
       }
     >
       <div
-        class="ask-html-form"
+        class={["ask-html-form", { "ask-html-form-flagged": form.flagRules }]}
         ref={(element) => {
           body = element;
         }}
@@ -153,6 +164,20 @@ export function AskHtmlForm(props: {
             </section>
           )}
         </For>
+        <For each={form.cards}>
+          {(card) => {
+            // A card's draft follows the fields'.
+            const index = form.fields.length + form.cards.indexOf(card);
+            return (
+              <CardField
+                card={card}
+                draft={answers()[index]!}
+                enabled={!props.busy}
+                onChange={(update) => change(index, update)}
+              />
+            );
+          }}
+        </For>
       </div>
     </RequestFrame>
   );
@@ -174,6 +199,9 @@ function Spans(props: { readonly spans: readonly FormSpan[]; readonly class?: st
             <Match when={span.style === "em"}>
               <em>{span.text}</em>
             </Match>
+            <Match when={span.style === "mark"}>
+              <mark class="ask-html-form-mark">{span.text}</mark>
+            </Match>
           </Switch>
         )}
       </For>
@@ -181,7 +209,7 @@ function Spans(props: { readonly spans: readonly FormSpan[]; readonly class?: st
   );
 }
 
-function ContentBlock(props: { readonly block: Exclude<FormBlock, FormChoice | FormInput> }) {
+function ContentBlock(props: { readonly block: FormContent }) {
   const block = props.block;
   switch (block.kind) {
     case "text":
@@ -259,6 +287,33 @@ function ContentBlock(props: { readonly block: Exclude<FormBlock, FormChoice | F
 function dataUriBytes(uri: string): Uint8Array {
   const base64 = uri.slice(uri.indexOf(",") + 1);
   return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
+
+/** A `<booldeck>` card: its content (its question is its first text), then its answer: yes, no or Skip, as it opens. */
+function CardField(props: {
+  readonly card: FormCard;
+  readonly draft: FieldDraft;
+  readonly enabled: boolean;
+  readonly onChange: (update: FieldUpdate) => void;
+}) {
+  const verdict = (): CardVerdict => (props.draft.kind === "card" ? props.draft.verdict : "skip");
+  return (
+    <section class="ask-html-form-section" aria-label={props.card.question}>
+      <For each={props.card.blocks}>{(block) => <ContentBlock block={block} />}</For>
+      <div class="ask-html-form-verdict">
+        <AppSegmented<CardVerdict>
+          value={verdict()}
+          segments={[
+            { value: "yes", label: props.card.yes },
+            { value: "no", label: props.card.no },
+            { value: "skip", label: t.ask.skip },
+          ]}
+          disabled={props.enabled ? [] : ["yes", "no", "skip"]}
+          onChanged={(value) => props.onChange(() => ({ kind: "card", verdict: value }))}
+        />
+      </div>
+    </section>
+  );
 }
 
 interface FieldProps {

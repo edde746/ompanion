@@ -298,7 +298,7 @@ function SessionComposer(props: {
     const view = session.view;
     const typed = draft.text.text;
     const attached = draft.attachments;
-    // A tagged model goes out as omp's `^provider/id`, which omp turns into its `<model agent="m1" …/>` tag.
+    // A tagged model goes out as omp's `^provider/id`, which omp resolves to an agent pseudonym such as `m1`.
     const intent = composerIntent(draft.text.expand(typed), {
       hasAttachments: attached.length > 0,
       running: view.run.running,

@@ -106,8 +106,16 @@ test("a model picked after ^ becomes m1 in omp, and task runs agent m1 on it", a
   const user = entries.flatMap((entry) =>
     isJsonObject(entry.message) && entry.message.role === "user" ? [entry.message] : [],
   )[0];
+  // The transcript shows the tag either way: omp before 19.4.2 writes it into the message; later omp keeps the
+  // `^provider/id` the user typed and names the agent in the message's rich text.
   expect(prompts(done)).toEqual([`Have ${tag} review this change`]);
-  expect(JSON.stringify(user?.content)).toContain(JSON.stringify(`Have ${tag} review this change`));
+  if (compareOmpVersions(testedOmpVersion, "19.4.2") < 0) {
+    expect(JSON.stringify(user?.content)).toContain(JSON.stringify(`Have ${tag} review this change`));
+  } else {
+    expect(JSON.stringify(user?.content)).toContain(JSON.stringify("Have ^fake/fake-think review this change"));
+    const model = { type: "model", selector: "fake/fake-think", name: "Fake Think", agent: "m1" };
+    expect(user?.richText).toContainEqual(model);
+  }
 
   // The scripted turns (side requests such as the task's effort estimate get the default reply): the main agent on
   // the session's model, the subagent on the tagged one. The subagent's turn and the main agent's second one run at

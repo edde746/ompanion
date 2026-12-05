@@ -325,7 +325,8 @@ export class MachineRuntime {
           (run) => run.state === "running" && run.meta?.sessionPath === sessionPath,
         );
         // Probed before the run is attached: a process that holds the file wins over the app's run even before it
-        // writes. The run's own omp holds the file too once it appended, and is left out.
+        // writes. The run's own omp holds the file too once it appended (from omp 19.4.0, from its start), and is left
+        // out.
         const writer = await probeSessionWriter(ready.link, ready.probe, sessionPath, { runPid: live?.ompPid });
         if (live !== undefined) {
           if (writer === undefined) {

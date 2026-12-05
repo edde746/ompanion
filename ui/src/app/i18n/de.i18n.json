@@ -1198,6 +1198,7 @@
     "otherHint": "Sonstiges: eigene Antwort eingeben",
     "note": "Notiz (optional)",
     "chat": "Dazu chatten",
+    "skip": "Überspringen",
     "errors": {
       "required": "Pflichtfeld",
       "chooseOne": "Wähle mindestens eine Antwort",

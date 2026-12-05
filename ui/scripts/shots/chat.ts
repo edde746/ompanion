@@ -1,6 +1,6 @@
 // The chat page against a real omp (OMP=1): a session on this computer opened from the sidebar, a prompt sent from the
-// composer, the fake model's streamed markdown and tool call, a bash call waiting for approval and an `ask` question,
-// each answered inline. Compare with the store's 01-chat and 02-approval.
+// composer, the fake model's streamed markdown and tool call, a bash call waiting for approval, an `ask` question and
+// an `ask` deck of yes/no cards, each answered inline. Compare with the store's 01-chat and 02-approval.
 import type { Page } from "playwright-core";
 import { TITLE_REQUEST, type Step, type Turn } from "../../../harness/fake-provider/client.ts";
 import type { Screen, ShotContext } from "../shot_types";
@@ -202,6 +202,45 @@ async function pendingQuestion(context: ShotContext): Promise<void> {
   await context.page.getByText("Which limit should the README document for POST /upload?").waitFor({ timeout });
 }
 
+// The deck: omp's `ask` (19.4.0+) with a `<booldeck>` of yes/no cards, one with a Mermaid diagram.
+
+const deckPrompt = "Review the upload handler and ask me which findings to fix.";
+const deckEnd = "Fixing the N+1 queries; the badge and the test stay as they are.";
+
+const deckForm = `<form>
+  <p>I found three problems in the upload handler. Which should I fix?</p>
+  <booldeck yes="Fix" no="Ignore">
+    <card name="n_plus_one">
+      <pre class="mermaid">flowchart LR
+  upload --> orders
+  orders --> items</pre>
+      <p>N+1 queries in <code>/orders</code></p>
+    </card>
+    <card name="stale_badge"><p>Badge count <mark>lags</mark> after logout</p></card>
+    <card name="flaky_test"><p>Upload test is flaky on Windows</p></card>
+  </booldeck>
+</form>`;
+
+const deckTurns: Turn[] = [
+  title("Review the upload handler"),
+  {
+    match: deckPrompt,
+    steps: [
+      { text: "Three findings; you decide which are worth fixing." },
+      { toolCall: { name: "ask", arguments: { i: "Asking which findings to fix", html: deckForm } } },
+    ],
+  },
+  { match: deckPrompt, steps: lines(deckEnd) },
+];
+
+async function pendingDeck(context: ShotContext): Promise<void> {
+  await answerProject(context);
+  await turns(context, deckTurns);
+  await openSession(context.page, "~/code/api-server");
+  await sendPrompt(context.page, deckPrompt);
+  await context.page.getByText("Upload test is flaky on Windows").waitFor({ timeout });
+}
+
 export const screens: Screen[] = [
   {
     name: "answer",
@@ -230,9 +269,22 @@ export const screens: Screen[] = [
     omp: true,
     reach: async (context) => {
       await pendingQuestion(context);
-      await context.page.getByText("60 requests a minute per client", { exact: true }).click();
+      // omp 18.18.3 and later turn the questions into a form whose option labels end in their descriptions.
+      await context.page.getByRole("radio", { name: /^60 requests a minute per client/ }).click();
       await context.page.getByRole("button", { name: "Submit" }).click();
       await answered(context.page, askEnd);
+    },
+  },
+  { name: "deck", omp: true, reach: pendingDeck },
+  {
+    name: "decked",
+    omp: true,
+    reach: async (context) => {
+      await pendingDeck(context);
+      await context.page.getByRole("radio", { name: "Fix" }).first().click();
+      await context.page.getByRole("radio", { name: "Ignore" }).nth(1).click();
+      await context.page.getByRole("button", { name: "Submit" }).click();
+      await answered(context.page, deckEnd);
     },
   },
 ];

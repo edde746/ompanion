@@ -12,7 +12,7 @@
  * `GET /control/requests`, `GET /control/health`. Every model request consumes the first queued turn
  * it is eligible for (see `match`). With none queued it answers "ok", so side calls never hang, or,
  * with `--demo`, the next step of the demo rotation (`demo.ts`). omp's session title requests are side
- * calls that race the conversation: only a turn whose `match` they contain answers one, otherwise it is
+ * calls that race the conversation: only a turn whose `match` is `TITLE_REQUEST` answers one, otherwise it is
  * declined, and none of them enters the request log.
  */
 import type { Server } from "bun";
@@ -48,7 +48,8 @@ export interface Usage {
 /**
  * Routing for concurrent requests (a subagent streams while its parent continues): a turn with `match`
  * answers only a request whose raw JSON body contains that text, e.g. `"name":"yield"`, which only subagent
- * requests carry before omp 18.10.3. Requests take the first queued turn they are eligible for.
+ * requests carry before omp 18.10.3, or, for `TITLE_REQUEST`, a title request. Requests take the first queued
+ * turn they are eligible for.
  */
 interface Routed {
 	match?: string;
@@ -93,10 +94,14 @@ export interface RecordedRequest {
 const DEFAULT_TURN: StreamTurn = { steps: [{ text: "ok" }] };
 
 /**
- * A phrase of every omp title prompt (`prompts/system/title-system.md`): "Write a ~5 word title" from omp 18.3.1 to
- * 18.5.0, "Write a 3-6 word title" from 18.5.1. Only title requests carry it.
+ * Phrases of omp's title prompts; only title requests carry one. `prompts/system/title-system.md` says "Write a ~5
+ * word title" (omp 18.3.1 to 18.5.0), "Write a 3-6 word title" (18.5.1 to 19.4.0) or "You are a title function"
+ * (19.4.1 on); `title-fork.md` says "a 3-6 word title".
  */
-export const TITLE_REQUEST = " word title ";
+const TITLE_PHRASES = [" word title ", "You are a title function"];
+
+/** The `match` of a turn that answers omp's title requests, whichever title prompt asks. */
+export const TITLE_REQUEST = "<omp title request>";
 
 /** omp's answer for a message that names no task: the session stays untitled, as before omp titled it. */
 const DECLINED_TITLE: StreamTurn = { steps: [{ text: "<title/>" }] };
@@ -383,9 +388,11 @@ export function startServer(port: number, options: { demo?: boolean; hostname?: 
 		server.timeout(req, 0);
 		// omp asks for a title beside a session's first turns; left to take the next turn, it would take the
 		// conversation's answer or advance the demo rotation depending on which request arrives first.
-		const title = raw.includes(TITLE_REQUEST);
+		const title = TITLE_PHRASES.some(phrase => raw.includes(phrase));
 		const take = (): Turn | undefined => {
-			const index = queue.findIndex(t => (t.match === undefined ? !title : raw.includes(t.match)));
+			const index = queue.findIndex(t =>
+				t.match === undefined ? !title : t.match === TITLE_REQUEST ? title : raw.includes(t.match),
+			);
 			return index === -1 ? undefined : queue.splice(index, 1)[0];
 		};
 		let turn = take();

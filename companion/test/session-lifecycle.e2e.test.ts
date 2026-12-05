@@ -398,9 +398,12 @@ describe("session.clear", () => {
 		const cleared = (await omp.call("session.clear")) as State & { droppedCount: number };
 		expect(cleared).toMatchObject({ droppedCount: before.messageCount, sessionFile: before.sessionFile });
 		expect(await changed(since)).toMatchObject({ reason: "clear", sessionFile: before.sessionFile });
-		// resetSessionContext rotates the provider session id; the file stays.
+		// resetSessionContext rotates the provider session id; the file stays. get_state reports the provider's id up
+		// to omp 19.2 and the file's from 19.3.0.
+		expect(cleared.sessionId).not.toBe(before.sessionId);
 		const after = await state();
-		expect(after).toMatchObject({ sessionFile: before.sessionFile, messageCount: 0, sessionId: cleared.sessionId });
+		const stateId = Bun.semver.order(OMP_VERSION, "19.3.0") >= 0 ? before.sessionId : cleared.sessionId;
+		expect(after).toMatchObject({ sessionFile: before.sessionFile, messageCount: 0, sessionId: stateId });
 	});
 });
 

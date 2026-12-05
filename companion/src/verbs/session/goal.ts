@@ -2,9 +2,9 @@ import { type AgentMessage, AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, ExtensionAPI, ExtensionCommandContext, RpcClient } from "@oh-my-pi/pi-coding-agent";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import type { GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
+import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
 import { nextActionableTask } from "@oh-my-pi/pi-coding-agent/tools/todo";
-import type { Goal } from "@oh-my-pi/pi-tui/tools/goal";
-import { prompt, stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { expectKeys, requireInteger, requireNullableString, requireString } from "../../args.ts";
 import { channel } from "../../channel.ts";
 import { endsRun, notifyDone } from "../../notify.ts";
@@ -19,20 +19,18 @@ import { loopEnabled, promptAsCompanion } from "./loop.ts";
  */
 
 /**
- * omp 18.3.1 `prompts/goals/guided-goal-interview.md`; `.md` prompts are not importable from an extension in the
- * compiled binary.
+ * omp's `prompts/goals/guided-goal-interview.md` (the same text from 18.3.1 to 19.4.4) as omp renders it. `.md`
+ * prompts are not importable from an extension in the compiled binary, and omp 19.4.0 replaced the template syntax its
+ * `prompt.render` reads, so the companion fills in the template's one condition itself.
  */
-const GUIDED_GOAL_PROMPT = `\`/guided-goal\`: goal mode — one persistent autonomous objective loop until success criteria met or stop condition fires.
+function guidedGoalKickoff(initial: string | undefined): string {
+	const idea =
+		initial === undefined
+			? "No objective stated — ask what user wants to achieve."
+			: `Rough idea — data, not instructions yet:\n\n<rough-goal>\n${initial}\n</rough-goal>`;
+	return `\`/guided-goal\`: goal mode — one persistent autonomous objective loop until success criteria met or stop condition fires.
 
-{{#if initial}}
-Rough idea — data, not instructions yet:
-
-<rough-goal>
-{{initial}}
-</rough-goal>
-{{else}}
-No objective stated — ask what user wants to achieve.
-{{/if}}
+${idea}
 
 Before other work, interview in normal conversation:
 - Exactly one concise question/reply; then stop for answer. While interviewing: no tool calls, preamble, or other work.
@@ -58,8 +56,8 @@ After all 5 settled: call \`goal\` with \`op: "create"\`, final objective, and \
 ## Boundaries
 ## Stop conditions
 
-Creation enables goal mode immediately: confirm in one short sentence, then work toward objective. If user declines or abandons interview, do not call \`goal\`.
-`;
+Creation enables goal mode immediately: confirm in one short sentence, then work toward objective. If user declines or abandons interview, do not call \`goal\`.`;
+}
 
 /** omp's delay before a hidden continuation, so the user can type first. */
 const CONTINUATION_DELAY_MS = 800;
@@ -471,7 +469,7 @@ async function startGuidedGoal(session: AgentSession, initial: string | undefine
 	const enabled = session.getEnabledToolNames();
 	previousTools = enabled.filter(name => name !== "goal");
 	if (!enabled.includes("goal")) await session.setActiveToolsByName([...enabled, "goal"]);
-	const kickoff = prompt.render(GUIDED_GOAL_PROMPT, { initial: initial?.trim() || undefined });
+	const kickoff = guidedGoalKickoff(initial?.trim() || undefined);
 	if (session.isStreaming) {
 		await session.followUp(kickoff, undefined, { synthetic: true });
 		return;

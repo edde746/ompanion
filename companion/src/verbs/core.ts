@@ -115,7 +115,15 @@ function takeQueued(session: AgentSession, mode: "steering" | "followUp", index:
 	// left then (user messages and their companions), which is nothing. It leaves live steering alone.
 	if (steering.length === 0 && followUp.length === 0) session.clearQueue();
 	else session.agent.replaceQueues(steering, followUp);
-	return queuedMessages.toRestoredQueuedMessage(taken);
+	return restored(queuedMessages.toRestoredQueuedMessage(taken));
+}
+
+/**
+ * omp's restored queued message as `Restored` (docs/contracts/ompx.md): the text and images. omp 18.20.3 adds the queue
+ * a popped message came from and 19.4.2 its rich text, which the composer does not take.
+ */
+function restored({ text, images }: RestoredQueuedMessage): Pick<RestoredQueuedMessage, "text" | "images"> {
+	return images === undefined ? { text } : { text, images };
 }
 
 /** The settings panel's order (omp's domain order), then anything registered outside it. */
@@ -278,9 +286,7 @@ export const coreVerbs: VerbTable = {
 		const message = session.popLastQueuedMessage();
 		checkQueue(session);
 		if (!message) return null;
-		// omp 18.20.3 adds the queue the message came from; `Restored` (docs/contracts/ompx.md) has no such field.
-		const { queue: _queue, ...restored } = message;
-		return restored;
+		return restored(message);
 	},
 
 	"queue.take": async (args, { session }) => {
@@ -296,12 +302,13 @@ export const coreVerbs: VerbTable = {
 		expectKeys(args, ["interrupt"]);
 		const cleared = session.clearQueue({ forInterrupt: optionalBoolean(args, "interrupt") ?? false });
 		checkQueue(session);
-		return cleared;
+		return { steering: cleared.steering.map(restored), followUp: cleared.followUp.map(restored) };
 	},
 
 	"settings.schema": async (args, { pi }) => {
 		expectKeys(args, []);
-		const themes = await pi.pi.getAvailableThemes();
+		// omp 19.2.0 dropped `getAvailableThemes` from its root; `getAvailableThemesWithPaths` is there in every omp.
+		const themes = (await pi.pi.getAvailableThemesWithPaths()).map(theme => theme.name);
 		const tabs = [...new Set(createSettingsHost().entries.map(entry => entry.ui?.tab))];
 		return {
 			tabs: tabs.filter(tab => tab !== undefined),

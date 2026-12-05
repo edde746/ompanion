@@ -1177,6 +1177,7 @@
     "otherHint": "Other: type your own answer",
     "note": "Note (optional)",
     "chat": "Chat about this",
+    "skip": "Skip",
     "errors": {
       "required": "Required",
       "chooseOne": "Select at least one",

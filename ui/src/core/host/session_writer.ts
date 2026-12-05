@@ -8,7 +8,8 @@ import { newMarker, runPosixScript, scriptResultPayload, shQuote } from "./scrip
 
 /**
  * Who else on the machine is writing the session file at [sessionPath], or undefined when nobody is. [runPid] is the
- * omp of the app's own live run for the file: it holds the file open once it appended, and is not someone else.
+ * omp of the app's own live run for the file: it holds the file open once it appended (from omp 19.4.0, once it
+ * started), and is not someone else.
  *
  * POSIX only. Windows has no equivalent of `/proc` or `lsof`, and omp's breadcrumb ids there name a Windows Terminal
  * session, not a device the process table shows: the probe reports undefined, and the app keeps the behaviour it had
@@ -48,9 +49,10 @@ function breadcrumbDirs(probe: HostProbe, sessionPath: string): string[] {
  * breadcrumb of [sessionPath] whose terminal still runs an omp. [breadcrumbDirs] are the candidate `<agentDir>`s
  * (`terminal-sessions` is appended).
  *
- * The two are independent: omp opens its append descriptor at the first write after it opened or rewrote the file and
- * keeps it until it switches sessions, rewrites the file or exits, while the breadcrumb is written when omp opens a
- * session and survives even the terminal (omp never removes one), so it counts only with a live omp on that tty.
+ * The two are independent: omp opens its append descriptor at the first write after it opened or rewrote the file
+ * (from omp 19.4.0, as it opens the session) and keeps it until it switches sessions, rewrites the file or exits, while
+ * the breadcrumb is written when omp opens a session and survives even the terminal (omp never removes one), so it
+ * counts only with a live omp on that tty.
  */
 export function sessionWriterScript(marker: string, sessionPath: string, breadcrumbDirs: readonly string[]): string {
   const dirs = breadcrumbDirs.map(shQuote).join(" ");

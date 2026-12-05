@@ -487,6 +487,44 @@ export function rekeyed(item: TranscriptItem, key: string, entryId: string | und
 }
 
 /**
+ * Puts omp's `<model agent="m1" name="…"/>` tag in place of each model the user tagged, so the message shows its chip.
+ * omp before 19.4.2 wrote the tag into a user message's text; from 19.4.2 the text keeps the `^provider/id` the user
+ * typed and the message's `richText` names the model's agent.
+ */
+function withModelTags(content: readonly ContentBlock[], richText: unknown): readonly ContentBlock[] {
+  const models = taggedModels(richText);
+  const index = content.findIndex((block) => block.kind === "TextBlock");
+  const block = content[index];
+  if (models.length === 0 || block?.kind !== "TextBlock") return content;
+  let text = block.text;
+  let from = 0;
+  for (const model of models) {
+    const token = `^${model.selector}`;
+    // omp reads a `^` token only at the start or after whitespace.
+    let at = text.indexOf(token, from);
+    while (at > 0 && !/\s/.test(text.charAt(at - 1))) at = text.indexOf(token, at + 1);
+    if (at === -1) continue;
+    const tag = `<model agent="${model.agent}" name="${model.name.replaceAll('"', "")}"/>`;
+    text = text.slice(0, at) + tag + text.slice(at + token.length);
+    from = at + tag.length;
+  }
+  return content.map((other, at) => (at === index ? { kind: "TextBlock", text } : other));
+}
+
+/** The models of a user message's `richText` (omp 19.4.2+) that name an agent, in text order, pastes' included. */
+function taggedModels(richText: unknown): { selector: string; agent: string; name: string }[] {
+  return (Array.isArray(richText) ? richText : [richText]).flatMap((part: unknown) => {
+    if (Array.isArray(part)) return taggedModels(part);
+    if (!isJsonObject(part)) return [];
+    if (part.type === "paste") return taggedModels(part.content);
+    const { selector, agent, name } = part;
+    if (part.type !== "model" || typeof selector !== "string" || selector === "") return [];
+    if (typeof agent !== "string" || !/^m\d+$/.test(agent) || typeof name !== "string") return [];
+    return [{ selector, agent, name }];
+  });
+}
+
+/**
  * Decodes one `AgentMessage`. Returns undefined for roles the transcript does not show (a `developer` message that is
  * not a synthetic prompt) and roles this build does not know.
  */
@@ -501,7 +539,7 @@ export function decodeMessage(
       return userItem({
         entryId,
         timestamp: integer(message, "timestamp"),
-        content: decodeContent(message.content),
+        content: withModelTags(decodeContent(message.content), message.richText),
         attribution: optString(message, "attribution"),
         synthetic: optBool(message, "synthetic") ?? false,
       });

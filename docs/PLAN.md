@@ -446,11 +446,16 @@ logic in the app would stop with it.
   sets it, as nothing showed intents there. The app shows them in tool cards, approvals and the Agent Hub, so on omp 19
   and later the companion pins the setting's default (on) with omp's `pinDefault`, as omp pins its protocol defaults: a
   configured value, or any global write of the setting, ends the pin.
+- Module names: omp rewrites the `@oh-my-pi/*` specifiers written in an extension's source as it loads it; a specifier
+  built at run time is not rewritten and does not resolve. omp 19.2.0 refuses the whole extension (`PiTuiImportError`)
+  when a written specifier names an `@oh-my-pi/pi-tui` module its pi-tui lacks, a dynamic `import()` included. The
+  form modules omp up to 19.1 keeps in pi-tui (`companion/src/form.ts`) are therefore imported by a built name in the
+  form those releases rewrite to, `omp-legacy-pi-bundled:<specifier>` (their release binaries and npm installs).
 
 Version policy: the app drives omp 18.3.1 and later (`minimumOmpVersion`, `ui/src/core/host/probe.ts`) and installs
-the newest release it has digests for (`ompReleases`, `ui/src/core/host/install.ts`: 19.1.1). One companion build
+the newest release it has digests for (`ompReleases`, `ui/src/core/host/install.ts`: 19.4.4). One companion build
 serves every such release and feature-checks what it uses (`ui/src/app/sessions/companion_asset.ts`); an omp release
-that breaks it needs a build of its own. The tests run the omp named in `harness/omp-version` (19.1.1), and CI's
+that breaks it needs a build of its own. The tests run the omp named in `harness/omp-version` (19.4.4), and CI's
 integration job runs the UI's end-to-end tests (omp, the Go core, OpenSSH) against both that omp and the minimum. A
 machine whose omp is older gets the install offer; a newer omp gets the same build and no warning.
 

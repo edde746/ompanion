@@ -544,7 +544,8 @@ export function askWaits(data: ToolData): boolean {
 
 /**
  * A question of an `ask` call with its answer: up to omp 18.18.2 a `QuestionResult` (`tui/src/tools/ask.ts`), from
- * 18.18.3 a form field's `FormAnswer` (`tui/src/html-form/data.ts`), whose answer is text and which has no options.
+ * 18.18.3 a form field's or card's `FormAnswer` (`coding-agent/src/tools/html-form/data.ts` from 19.2.0), whose answer
+ * is text and which has no options.
  */
 export interface AskQuestion {
   readonly question: string;

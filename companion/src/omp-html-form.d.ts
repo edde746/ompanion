@@ -1,14 +1,19 @@
 /**
- * omp's form picture loader as omp 18.18.3 to 18.20.3 have it (`packages/tui/src/html-form/media.ts`); 18.21.0 moved
- * it to `@oh-my-pi/pi-tui/media`, whose types the companion's dev types carry. `form.ts` imports this one on the older
- * omp only.
+ * omp's form modules as omp 18.18.3 to 19.1.1 have them, in pi-tui (`packages/tui/src/html-form/`). omp 19.2.0 moved
+ * them to `@oh-my-pi/pi-coding-agent/tools/html-form/`, whose types the companion's dev types carry; `form.ts` imports
+ * these on the older omp only. Their forms have no `<booldeck>` cards.
  */
-declare module "@oh-my-pi/pi-tui/html-form/media" {
-	export interface FormMedia {
-		bytes: Uint8Array;
-		mime: string;
-	}
+declare module "@oh-my-pi/pi-tui/html-form/parse" {
+	import type { HtmlForm } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 
-	export function loadFormImage(src: string, options: { cwd: string; signal?: AbortSignal }): Promise<FormMedia>;
-	export function svgMedia(markup: string): FormMedia;
+	export function parseHtmlForm(html: string): Omit<HtmlForm, "cards">;
+}
+
+declare module "@oh-my-pi/pi-tui/html-form/data" {
+	export {
+		defaultFormData,
+		fieldError,
+		fieldQuestions,
+		isArrayChoice,
+	} from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
 }

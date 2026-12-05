@@ -1128,6 +1128,7 @@ export type Translations = {
     readonly otherHint: string;
     readonly note: string;
     readonly chat: string;
+    readonly skip: string;
     readonly errors: {
       readonly required: string;
       readonly chooseOne: string;

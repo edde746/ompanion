@@ -843,46 +843,60 @@ type AskAnswer =
 ### form
 
 Sent when omp's `ask` tool from 18.18.3 (or any extension) calls `ctx.ui.formDialog(html, options)`: the model asks
-with one HTML `<form>`. The companion installs `formDialog` on omp's RPC UI object as it installs `askDialog`; omp's
-RPC UI has none of its own, and without it omp walks the form one `select`/`input`/`editor` dialog per field. The
-companion parses the form with omp's own parser (`@oh-my-pi/pi-tui/html-form/parse`, loaded on the first form so an
-older omp still loads the companion) and sends what the TUI draws:
+with one HTML `<form>`. The companion installs `formDialog` on omp's RPC UI object as it installs `askDialog`, in place
+of omp's own RPC handling, which walks the form one `select`/`input`/`editor` dialog per field or, in later omp, sends
+the raw HTML. The companion parses the form with omp's own parser (`@oh-my-pi/pi-tui/html-form/parse` up to omp 19.1,
+`@oh-my-pi/pi-coding-agent/tools/html-form/parse` from 19.2.0, loaded on the first form so every omp still loads the
+companion) and sends what the TUI draws:
 
 ```ts
-type Span = { text: string; style?: "code" | "strong" | "em" }; // "\n" in text is a hard line break
-type Block =
+type Span = { text: string; style?: "code" | "strong" | "em" | "mark" }; // "\n" in text is a hard line break
+type Content =
   | { kind: "text"; spans: Span[]; heading: boolean }
   | { kind: "list"; items: Span[][]; ordered: boolean }
-  | { kind: "pre"; text: string }
+  | { kind: "pre"; text: string } // also a Mermaid diagram, drawn as text
   | { kind: "table"; rows: Span[][][]; headerRows: number }
-  | { kind: "image"; alt: string; uri: string | null } // `data:` URI, null when the picture did not load
+  | { kind: "image"; alt: string; uri: string | null }; // `data:` URI, null when the picture did not load
+type Block =
+  | Content
   | { kind: "choice"; name: string; question: string; label: Span[]; multi: boolean; select: boolean;
       other: boolean; required: boolean;
       options: { value: string; label: Span[]; checked: boolean; disabled: boolean }[] }
   | { kind: "input"; name: string; question: string; label: Span[]; type: string; multiline: boolean;
       value: string; placeholder: string; required: boolean; rows: number;
       min?: number; max?: number; pattern?: string; minLength?: number; maxLength?: number };
+type Card = { name: string; question: string; blocks: Content[]; yes: string; no: string };
 type FormParams = {
   sections: { title: Span[]; blocks: Block[] }[]; // a `<fieldset>` each, its legend the title
+  cards?: Card[]; // a `<booldeck>`'s cards (omp 19.4.0+), in order; absent from older companions
+  flagRules?: true; // omp 19.2.0+: an answer that breaks a field's rules is flagged and submitted
   timeout?: number; // ms; from the `ask.timeout` setting, absent when 0 or in plan mode
   deadline?: number; // host epoch ms at which the timeout fires
 };
-type FormAnswer = { kind: "submit"; data: Record<string, string | number | string[]> };
+type FormAnswer = { kind: "submit"; data: Record<string, string | number | boolean | string[]> };
 ```
 
-- Fields without a `name` submit nothing and are left out. `question` is what the field answers: its label, the text
-  right before it, its section's title, else its name. `checked` options and `value` are the form's preselection.
+- Fields and cards without a `name` submit nothing and are left out. `question` is what the field answers: its label,
+  the text right before it, its section's title, else its name; what a card asks: its first text, else its first
+  picture's alt text, else its name. `checked` options and `value` are the form's preselection.
 - `choice`: a radio group (`multi: false`), a checkbox group or multi-select (`multi: true`), a `<select>`
   (`select: true`). `other`: the UI adds a typed "Other" answer to the group.
-- Pictures (`<img src>`: a URL, a `data:` URI, a path relative to the session's directory; inline `<svg>`) load on the
-  host, as the TUI loads them, so the app fetches and reads nothing for them.
+- A card is a yes/no question with its content; `yes` and `no` are what the answers mean (the card's or its deck's
+  `yes`/`no` attributes, else `Yes` and `No`). A form with a deck holds no other controls when omp's `ask` sends it.
+- Pictures (`<img src>`: a URL, a `data:` URI, a `file:` URL, a path relative to the session's directory or `~/`; an
+  inline `<svg>`) load on the host, as omp's TUI loaded them up to 19.1 (PNG, JPEG, GIF, WebP or SVG, at most 10 MiB,
+  10 s for a URL), so the app fetches and reads nothing for them. A Mermaid diagram (`<pre class="mermaid">`) arrives
+  as `pre` text drawn by omp's own renderer, as the TUI draws it, or as its source when that fails.
 - `data` maps a field's `name` to its value: a radio's or single select's value, absent when none is chosen; a
   checkbox group's or multi-select's values, `[]` when none; an input's text, or a number for a `number` or `range`
-  input. "Other" text takes the place of a radio's value, or comes after a group's values.
-- The companion adds the form's hidden inputs, then checks every value with omp's own `fieldError` (`required`,
-  `min`/`max`, `minlength`/`maxlength`, `email`, `url`, `pattern`), as the TUI does before it submits. An answer that
-  names an unknown field, a value no option has, or a value that fails a rule fails the tool call with an error the
-  model sees.
+  input. "Other" text takes the place of a radio's value, or comes after a group's values. A card's `name` maps to
+  `true` (yes) or `false` (no), absent when skipped.
+- The companion adds the form's hidden inputs. On omp before 19.2.0, whose TUI refuses an answer that breaks a field's
+  rules, it checks every value with omp's own `fieldError` (`required`, `min`/`max`, `minlength`/`maxlength`, `email`,
+  `url`, `pattern`), and the app does too before it submits; from 19.2.0 (`flagRules`) the app shows what breaks a rule
+  and submits the answer anyway, as that TUI does. An answer that names an unknown field or card, a value no option
+  has, a card answer that is not a boolean, or (before 19.2.0) a value that fails a rule fails the tool call with an
+  error the model sees.
 - `cancelled: true` aborts the turn, like Esc in the TUI. RPC `abort` while the form is open settles the request.
 - The companion enforces the timeout itself: like the TUI it then submits the form's preselected values, marked timed
-  out.
+  out; cards stay unanswered.

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import * as path from "node:path";
-import type { Goal } from "@oh-my-pi/pi-tui/tools/goal";
+import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
 import { type Frame, OmpDriver, requestMessages } from "./driver.ts";
 
 setDefaultTimeout(60_000);

@@ -8,10 +8,8 @@ import {
 	SessionManager,
 } from "@oh-my-pi/pi-coding-agent";
 import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
-import {
-	computeSessionContextBreakdown,
-	getSessionCompactionBoundaries,
-} from "@oh-my-pi/pi-coding-agent/session/context-usage-runtime";
+import type { ContextBreakdown } from "@oh-my-pi/pi-coding-agent/session/context-usage";
+import * as contextUsage from "@oh-my-pi/pi-coding-agent/session/context-usage-runtime";
 // omp 18.16 made filterSessionsForPicker private; isEmptySession, its test, is exported from 18.3.1 on.
 import { isEmptySession, listAllSessions, listSessions } from "@oh-my-pi/pi-coding-agent/session/session-listing";
 import { loadPinnedSessionIds, sortPinnedFirst } from "@oh-my-pi/pi-coding-agent/session/session-pins";
@@ -82,6 +80,20 @@ function sessionRow(info: SessionInfo, pinned: ReadonlySet<string>) {
 		parent: info.parentSessionPath ?? null,
 		pinned: pinned.has(info.id),
 	};
+}
+
+/**
+ * The TUI's `/context` breakdown with its snapcompact savings. omp 19.4.2 estimates the savings apart
+ * (`estimateSessionSnapcompactSavings`, on a native worker) and hands the estimate in; before, the breakdown estimated
+ * them itself when asked with `snapcompactSavings`.
+ */
+async function contextBreakdown(session: AgentSession): Promise<ContextBreakdown> {
+	if (typeof Reflect.get(contextUsage, "estimateSessionSnapcompactSavings") !== "function") {
+		const legacy = [session, { snapcompactSavings: true }];
+		return Reflect.apply(contextUsage.computeSessionContextBreakdown, undefined, legacy);
+	}
+	const savings = await contextUsage.estimateSessionSnapcompactSavings(session);
+	return contextUsage.computeSessionContextBreakdown(session, savings);
 }
 
 /**
@@ -246,7 +258,7 @@ const lifecycleVerbs: VerbTable = {
 	// The TUI's /context (command-controller.ts:705-712) as data instead of a rendered grid.
 	"context.breakdown": async (args, { session }) => {
 		expectKeys(args, []);
-		const breakdown = computeSessionContextBreakdown(session, { snapcompactSavings: true });
+		const breakdown = await contextBreakdown(session);
 		const model = breakdown.model;
 		return {
 			model: model ? { provider: model.provider, id: model.id, name: model.name } : null,
@@ -260,7 +272,7 @@ const lifecycleVerbs: VerbTable = {
 				tokens: category.tokens,
 			})),
 			snapcompact: breakdown.snapcompact ?? null,
-			boundaries: getSessionCompactionBoundaries(session.settings, breakdown.contextWindow, model),
+			boundaries: contextUsage.getSessionCompactionBoundaries(session.settings, breakdown.contextWindow, model),
 		};
 	},
 

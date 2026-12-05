@@ -1,6 +1,6 @@
 // The companion's `form` request: omp's `ask` tool from 18.18.3, one HTML form that omp parsed on the host
 // (docs/contracts/ompx.md, "Requests", `form`), and the answer the app sends back. The values and rules follow
-// omp's own (`tui/src/html-form/data.ts`), which the companion applies again before omp sees the answer.
+// omp's own (`coding-agent/src/tools/html-form/data.ts`), which the companion applies again on omp before 19.2.0.
 import {
   asJsonObject,
   boolean,
@@ -8,8 +8,10 @@ import {
   integer,
   type JsonObject,
   list,
+  optBool,
   optInt,
   optNumber,
+  optObjects,
   optString,
   string,
 } from "../../../core/rpc/json_fields";
@@ -17,7 +19,7 @@ import {
 /** A run of inline text; `"\n"` in `text` is a hard line break. */
 export interface FormSpan {
   readonly text: string;
-  readonly style?: "code" | "strong" | "em";
+  readonly style?: "code" | "strong" | "em" | "mark";
 }
 
 export interface FormOption {
@@ -68,24 +70,43 @@ export type FormField = FormChoice | FormInput;
 /** A table's rows of cells, each cell a run of spans. */
 type FormRows = readonly (readonly (readonly FormSpan[])[])[];
 
-export type FormBlock =
+/** What a section or a card shows besides fields. */
+export type FormContent =
   | { readonly kind: "text"; readonly spans: readonly FormSpan[]; readonly heading: boolean }
   | { readonly kind: "list"; readonly items: readonly (readonly FormSpan[])[]; readonly ordered: boolean }
   | { readonly kind: "pre"; readonly text: string }
   | { readonly kind: "table"; readonly rows: FormRows; readonly headerRows: number }
   /** A picture; `uri` is a `data:` URI the host loaded, absent when it could not load it. */
-  | { readonly kind: "image"; readonly alt: string; readonly uri?: string }
-  | FormField;
+  | { readonly kind: "image"; readonly alt: string; readonly uri?: string };
+
+export type FormBlock = FormContent | FormField;
 
 export interface FormSection {
   readonly title: readonly FormSpan[];
   readonly blocks: readonly FormBlock[];
 }
 
+/** A `<booldeck>` card (omp 19.4.0+): one yes/no question with its content, answered yes or no, or skipped. */
+export interface FormCard {
+  readonly name: string;
+  readonly question: string;
+  readonly blocks: readonly FormContent[];
+  /** What yes and no mean: the card's or its deck's labels, else `Yes` and `No`. */
+  readonly yes: string;
+  readonly no: string;
+}
+
 export interface HtmlForm {
   readonly sections: readonly FormSection[];
   /** Every field of `sections`, in document order: the order of the drafts. */
   readonly fields: readonly FormField[];
+  /** The form's cards, in order; their drafts follow the fields'. */
+  readonly cards: readonly FormCard[];
+  /**
+   * omp 19.2.0 and later take an answer that breaks a field's rules, flagged; before, Submit waits until every field
+   * passes them.
+   */
+  readonly flagRules: boolean;
   /** Host epoch milliseconds at which the companion submits the preselected values. */
   readonly deadlineMs?: number;
 }
@@ -102,6 +123,9 @@ export function htmlFormFromJson(params: { readonly [key: string]: unknown }): H
     fields: sections.flatMap((section) =>
       section.blocks.filter((item): item is FormField => item.kind === "choice" || item.kind === "input"),
     ),
+    // A running omp keeps the companion it started with, and one from before decks sends no `cards`.
+    cards: (optObjects(json, "cards") ?? []).map(card),
+    flagRules: optBool(json, "flagRules") ?? false,
     deadlineMs: optInt(json, "deadline"),
   };
 }
@@ -111,7 +135,7 @@ function spanList(value: unknown): FormSpan[] {
   return value.map((item) => {
     const span = asJsonObject(item, "form span");
     const style = optString(span, "style");
-    if (style !== undefined && style !== "code" && style !== "strong" && style !== "em") {
+    if (style !== undefined && style !== "code" && style !== "strong" && style !== "em" && style !== "mark") {
       throw new FormatException(`form: span style "${style}" is unknown`);
     }
     return { text: string(span, "text"), ...(style === undefined ? {} : { style }) };
@@ -120,6 +144,22 @@ function spanList(value: unknown): FormSpan[] {
 
 function spans(json: JsonObject, key: string): FormSpan[] {
   return spanList(list(json, key));
+}
+
+function card(json: JsonObject): FormCard {
+  return {
+    name: string(json, "name"),
+    question: string(json, "question"),
+    blocks: list(json, "blocks").map((value) => {
+      const content = block(value);
+      if (content.kind === "choice" || content.kind === "input") {
+        throw new FormatException("form: a card holds a field");
+      }
+      return content;
+    }),
+    yes: string(json, "yes"),
+    no: string(json, "no"),
+  };
 }
 
 function block(value: unknown): FormBlock {
@@ -196,7 +236,10 @@ export function spansText(spans: readonly FormSpan[]): string {
   return spans.map((span) => span.text).join("");
 }
 
-/** What the user entered for one field. */
+/** A card's answer: yes, no, or skipped, which submits nothing. */
+export type CardVerdict = "yes" | "no" | "skip";
+
+/** What the user entered for one field or card. */
 export type FieldDraft =
   | {
       readonly kind: "choice";
@@ -206,20 +249,26 @@ export type FieldDraft =
       readonly other: boolean;
       readonly otherText: string;
     }
-  | { readonly kind: "input"; readonly text: string };
+  | { readonly kind: "input"; readonly text: string }
+  | { readonly kind: "card"; readonly verdict: CardVerdict };
 
-/** The drafts a form opens with, one per field: its preselected options and prefilled text. */
+/**
+ * The drafts a form opens with, one per field (its preselected options and prefilled text), then one per card,
+ * skipped.
+ */
 export function htmlFormDrafts(form: HtmlForm): FieldDraft[] {
-  return form.fields.map((field) =>
-    field.kind === "input"
-      ? { kind: "input", text: field.value }
-      : {
-          kind: "choice",
-          checked: field.options.flatMap((option, index) => (option.checked ? [index] : [])),
-          other: false,
-          otherText: "",
-        },
+  const fields = form.fields.map(
+    (field): FieldDraft =>
+      field.kind === "input"
+        ? { kind: "input", text: field.value }
+        : {
+            kind: "choice",
+            checked: field.options.flatMap((option, index) => (option.checked ? [index] : [])),
+            other: false,
+            otherText: "",
+          },
   );
+  return [...fields, ...form.cards.map((): FieldDraft => ({ kind: "card", verdict: "skip" }))];
 }
 
 /** Whether a choice submits a list (a checkbox group, a multi-select) rather than one value: omp's `isArrayChoice`. */
@@ -365,20 +414,28 @@ export function htmlFormErrors(form: HtmlForm, drafts: readonly FieldDraft[]): (
 
 function draftAt(drafts: readonly FieldDraft[], index: number): FieldDraft {
   const draft = drafts[index];
-  if (draft === undefined) throw new RangeError("Invalid argument: one draft per field");
+  if (draft === undefined) throw new RangeError("Invalid argument: one draft per field and card");
   return draft;
 }
 
 /**
- * The `submit` answer: every field's value by name, as omp's form data has it; a single choice without an answer is
- * left out. The companion adds the hidden inputs.
+ * The `submit` answer: every field's value by name, as omp's form data has it, then every card answered yes (`true`)
+ * or no (`false`); a single choice without an answer and a skipped card are left out. The companion adds the hidden
+ * inputs.
  */
 export function htmlFormSubmit(form: HtmlForm, drafts: readonly FieldDraft[]): JsonObject {
-  if (drafts.length !== form.fields.length) throw new RangeError("Invalid argument: one draft per field");
+  if (drafts.length !== form.fields.length + form.cards.length) {
+    throw new RangeError("Invalid argument: one draft per field and card");
+  }
   const data: JsonObject = {};
   form.fields.forEach((field, index) => {
     const value = fieldValue(field, draftAt(drafts, index));
     if (value !== undefined) data[field.name] = value;
+  });
+  form.cards.forEach((card, index) => {
+    const draft = draftAt(drafts, form.fields.length + index);
+    if (draft.kind !== "card") throw new RangeError("Invalid argument: not a card's draft");
+    if (draft.verdict !== "skip") data[card.name] = draft.verdict === "yes";
   });
   return { kind: "submit", data };
 }

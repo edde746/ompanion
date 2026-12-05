@@ -17,7 +17,10 @@ import {
 	type ParsedLoopArgs,
 } from "@oh-my-pi/pi-coding-agent/modes/loop-limit";
 import { cfgLoopConditionTimeoutMs, cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { LoopConditionConfig, LoopLimitRuntime } from "@oh-my-pi/pi-tui/status-line/loop";
+import type {
+	LoopConditionConfig,
+	LoopLimitRuntime,
+} from "@oh-my-pi/pi-coding-agent/modes/view-model/status-line/loop";
 import { expectKeys, isRecord, requireNullableString } from "../../args.ts";
 import { channel, emitEvent } from "../../channel.ts";
 import { endsRun, notifyDone } from "../../notify.ts";

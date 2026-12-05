@@ -51,7 +51,7 @@ what stock lacks.
 | Agent pages | — | CE `html_render` tool; RPC tool calls and results | transcript page at the call, full screen, save as HTML | M2 |
 | `@` file mentions | `@` | FS file index | composer | M7 |
 | Tool approvals | inline | RPC `extension_ui_request select` "Allow tool: …" Approve/Deny | inline request panel | M2 |
-| `ask` tool | ask dialog; from omp 18.18.3 an HTML form | CE `ctx.ui.askDialog` (headers, previews, notes, multi-select), from 18.18.3 `ctx.ui.formDialog` (one HTML form); RPC select/input/editor fallback | inline question form; the HTML form inline | M2 |
+| `ask` tool | ask dialog; from omp 18.18.3 an HTML form, from 19.4.0 with `<booldeck>` swipe cards | CE `ctx.ui.askDialog` (headers, previews, notes, multi-select), from 18.18.3 `ctx.ui.formDialog` (one HTML form); RPC select/input/editor fallback | inline question form; the HTML form inline, a deck's cards as yes/no/skip answers | M2 |
 | Extension dialogs | — | RPC `select/confirm/input/editor/cancel` | inline request panel | M2 |
 | Extension status, widgets, notify | — | RPC `setStatus`, `setWidget` (`string[]`), `notify` | status bar, toasts | M2 |
 | Todos | HUD, `/todo` | RPC `todoPhases`, `set_todos`; TXT `/todo …` | todo panel | M4 |
@@ -63,7 +63,7 @@ what stock lacks.
 | Magic keywords | typed | passed through | composer highlight | M2 |
 | User bash `!`, `!!` | `!` | CE `executeBash` (streamed, `excludeFromContext`), `abortBash` | composer | M2 |
 | User Python `$`, `$$` | `$` | CE `executePython` | composer | M2 |
-| Model mention `^` (tag a model for delegation) | `^` | RPC `prompt` carries `^provider/id`; omp expands it (pseudonym `m<N>`, `<model agent name/>` tag, `model_mention` entry, session agent for `task`). APP: the `^` list from `get_available_models`, filtered and ordered like the model picker; none in `!`/`$` drafts | composer chip, transcript and queue chips | M2 |
+| Model mention `^` (tag a model for delegation) | `^` | RPC `prompt` carries `^provider/id`; omp expands it (pseudonym `m<N>`, `model_mention` entry, session agent for `task`; the `<model agent name/>` tag in the message text up to 19.4.1, a `model` part of the message's `richText` from 19.4.2). APP: the `^` list from `get_available_models`, filtered and ordered like the model picker; none in `!`/`$` drafts | composer chip, transcript chips, queue chips up to omp 19.4.1 (later omp queues the text as typed) | M2 |
 | Side question | `/btw` | CE `runEphemeralTurn` | side panel | M6 |
 | `/omfg` | slash | CE-R (`runEphemeralTurn` + TTSR rule) | dialog | M6 |
 | `/tan` | slash | CE-R | dialog | M6 |

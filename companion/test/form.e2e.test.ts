@@ -8,6 +8,10 @@ setDefaultTimeout(60_000);
 
 /** omp's `ask` takes one HTML form from 18.18.3 and shows it through `formDialog`. */
 const formAsk = Bun.semver.order(OMP_VERSION, "18.18.3") >= 0;
+/** omp 19.2.0 takes an answer that breaks a field's rules; before, its TUI refused it. */
+const flagRules = Bun.semver.order(OMP_VERSION, "19.2.0") >= 0;
+/** omp 19.4.0 parses `<booldeck>` cards and Mermaid diagrams. */
+const decks = Bun.semver.order(OMP_VERSION, "19.4.0") >= 0;
 
 const html = `<form>
   <input type="hidden" name="ticket" value="T-42">
@@ -143,6 +147,8 @@ describe.skipIf(!formAsk)("form", () => {
 					],
 				},
 			],
+			cards: [],
+			...(flagRules ? { flagRules: true } : {}),
 		});
 		expect(await omp.call("state.snapshot")).toMatchObject({ requests: [{ id, method: "form", params }] });
 
@@ -191,13 +197,24 @@ describe.skipIf(!formAsk)("form", () => {
 		}
 	});
 
-	test("an answer that breaks the form's rules fails the tool loudly", async () => {
+	test.skipIf(flagRules)("an answer that breaks the form's rules fails the tool loudly", async () => {
 		await omp.fake.enqueue(formTurns());
 		const { since, id } = await formRun();
 		omp.answer(id, { kind: "submit", data: { store: "sqlite", targets: [], ttl: 0 } });
 		const end = await toolEnd(since);
 		expect(end.isError).toBe(true);
 		expect(JSON.stringify(end.result)).toContain("Lifetime (days): Must be at least 1");
+		await settled(since);
+	});
+
+	test.skipIf(!flagRules)("an answer that breaks the form's rules reaches the model, as the TUI sends it", async () => {
+		await omp.fake.enqueue(formTurns());
+		const { since, id } = await formRun();
+		omp.answer(id, { kind: "submit", data: { store: "sqlite", targets: [], ttl: 0 } });
+		const end = await toolEnd(since);
+		expect(end.isError).toBeFalsy();
+		const data = { ticket: "T-42", store: "sqlite", targets: [], ttl: 0 };
+		expect(end.result.content[0]?.text).toBe(`User answers:\n${JSON.stringify(data, null, 2)}`);
 		await settled(since);
 	});
 
@@ -208,6 +225,64 @@ describe.skipIf(!formAsk)("form", () => {
 		const end = await toolEnd(since);
 		expect(end.isError).toBe(true);
 		expect(JSON.stringify(end.result)).toContain('no field is named \\"color\\"');
+		await settled(since);
+	});
+
+	test.skipIf(!decks)("a deck's cards reach the app with their diagrams drawn; yes and no reach the model", async () => {
+		const deck = `<form>
+  <p>Which findings should I fix?</p>
+  <booldeck yes="Fix" no="Ignore">
+    <card name="n_plus_one"><pre class="mermaid">flowchart LR
+  api --> database</pre><p>N+1 queries in /orders</p></card>
+    <card name="stale_badge"><p>Badge count <mark>lags</mark> after logout</p></card>
+    <card name="flaky" yes="Quarantine"><p>Flaky upload test</p></card>
+  </booldeck>
+</form>`;
+		await omp.fake.enqueue([
+			{ steps: [{ toolCall: { name: "ask", arguments: { i: "Asking the user", html: deck } } }] },
+			{ steps: [{ text: "thanks" }] },
+		]);
+		const { since, id, params } = await formRun();
+		expect(params).toMatchObject({
+			sections: [{ title: [], blocks: [{ kind: "text", spans: [{ text: "Which findings should I fix?" }] }] }],
+			cards: [
+				{
+					name: "n_plus_one",
+					question: "N+1 queries in /orders",
+					blocks: [{ kind: "pre" }, { kind: "text", spans: [{ text: "N+1 queries in /orders" }] }],
+					yes: "Fix",
+					no: "Ignore",
+				},
+				{
+					name: "stale_badge",
+					question: "Badge count lags after logout",
+					blocks: [
+						{
+							kind: "text",
+							spans: [{ text: "Badge count " }, { text: "lags", style: "mark" }, { text: " after logout" }],
+						},
+					],
+				},
+				{ name: "flaky", yes: "Quarantine", no: "Ignore" },
+			],
+		});
+		// omp's renderer drew the diagram: boxes around the node names, no longer the source's arrow.
+		expect(JSON.stringify(params)).toContain("database");
+		expect(JSON.stringify(params)).not.toContain("-->");
+
+		omp.answer(id, { kind: "submit", data: { n_plus_one: true, stale_badge: false } });
+		const end = await toolEnd(since);
+		expect(end.isError).toBeFalsy();
+		expect(end.result.content[0]?.text).toBe(
+			`User answers:\n${JSON.stringify({ n_plus_one: true, stale_badge: false }, null, 2)}`,
+		);
+		expect(end.result.details).toMatchObject({
+			answers: [
+				{ name: "n_plus_one", answer: "Fix" },
+				{ name: "stale_badge", answer: "Ignore" },
+				{ name: "flaky", answer: "" },
+			],
+		});
 		await settled(since);
 	});
 });

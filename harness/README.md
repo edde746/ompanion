@@ -61,10 +61,10 @@ type Step =
 - With nothing eligible queued the server answers `ok`, so side calls never hang; `served: "default"`
   in the request log shows it. With `--demo` the demo rotation answers instead (see Dev machine).
 - omp's session title requests (the ompanion companion turns omp's automatic titles on in RPC) race the
-  conversation, so only a turn whose `match` they contain answers one: match `TITLE_REQUEST` (`client.ts`),
-  ` word title `, which every omp title prompt carries ("Write a ~5 word title" up to omp 18.5.0, "Write a 3-6
-  word title" from 18.5.1). Otherwise the server declines (`<title/>`) and the session stays untitled. They are
-  left out of the request log.
+  conversation, so only a turn whose `match` is `TITLE_REQUEST` (`client.ts`) answers one. The server knows a title
+  request by a phrase of omp's title prompts: "Write a ~5 word title" up to omp 18.5.0, "Write a 3-6 word title" up
+  to 19.4.0 and in the fork title, "You are a title function" from 19.4.1. Otherwise the server declines
+  (`<title/>`) and the session stays untitled. They are left out of the request log.
 - `finish` defaults to `tool_calls` when a step calls a tool, else `stop`. `usage` defaults to
   characters / 4 for the request messages and tool schemas and for the output; it is sent when the
   request asks for `stream_options.include_usage`, which omp does. The tool schemas count as a real

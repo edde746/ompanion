@@ -1,5 +1,5 @@
 // The `form` request (docs/contracts/ompx.md, "Requests", `form`): decoding its params, the drafts' transitions, the
-// submitted data and the field rules, which must agree with omp's (`tui/src/html-form/data.ts`).
+// submitted data and the field rules, which must agree with omp's (`coding-agent/src/tools/html-form/data.ts`).
 import { expect, test } from "bun:test";
 import { FormatException } from "../../../core/rpc/json_fields";
 import {
@@ -152,4 +152,17 @@ test("a required checkbox group needs one value", () => {
     sections: [{ title: [], blocks: [choice("tools", true, [option("a"), option("b")], true)] }],
   });
   expect(htmlFormErrors(required, htmlFormDrafts(required))).toEqual([{ kind: "chooseOne" }]);
+});
+
+test("a deck's cards follow the fields' drafts; yes submits true, no false, and a skipped card nothing", () => {
+  const card = (name: string) => ({ name, question: name, blocks: [], yes: "Fix", no: "Ignore" });
+  const deck = htmlFormFromJson({
+    sections: [{ title: [], blocks: [input("why", "text")] }],
+    cards: [card("leak"), card("typo"), card("flaky")],
+  });
+  const drafts = htmlFormDrafts(deck);
+  expect(drafts.slice(1)).toEqual([1, 2, 3].map(() => ({ kind: "card", verdict: "skip" })));
+  const yes = withDraft(drafts, 1, { kind: "card", verdict: "yes" });
+  const answered = withDraft(yes, 2, { kind: "card", verdict: "no" });
+  expect(htmlFormSubmit(deck, answered).data).toEqual({ why: "", leak: true, typo: false });
 });

@@ -139,7 +139,10 @@ function askQuestion(params: { readonly [key: string]: unknown }): string | unde
   return typeof text === "string" ? text : undefined;
 }
 
-/** The question of a `form` request's first field, unchecked, as the companion's push names it. */
+/**
+ * The question of a `form` request's first field, else of its first card, unchecked, as the companion's push names
+ * it.
+ */
 function formQuestion(params: { readonly [key: string]: unknown }): string | undefined {
   const sections = Array.isArray(params.sections) ? (params.sections as unknown[]) : [];
   for (const section of sections) {
@@ -150,7 +153,9 @@ function formQuestion(params: { readonly [key: string]: unknown }): string | und
       if (typeof block.question === "string") return block.question;
     }
   }
-  return undefined;
+  const card: unknown = Array.isArray(params.cards) ? params.cards[0] : undefined;
+  const question = typeof card === "object" && card !== null && "question" in card ? card.question : undefined;
+  return typeof question === "string" ? question : undefined;
 }
 
 /** An active goal continues after the run; so does a loop that is on, not suspended and has its prompt. */

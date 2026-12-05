@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as path from "node:path";
 import { renderGoalPrompt } from "@oh-my-pi/pi-coding-agent/goals/runtime";
-import type { Goal } from "@oh-my-pi/pi-tui/tools/goal";
+import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
 import { prompt } from "@oh-my-pi/pi-utils";
 import type { Turn } from "../../harness/fake-provider/client.ts";
 import { type Frame, OMP_VERSION, OmpDriver, requestMessages, requestTools } from "./driver.ts";
@@ -63,8 +63,11 @@ function goalBefore(index: number): Goal {
 
 const isAgentEnd = (frame: Frame): boolean => frame.type === "agent_end";
 
+/** omp's goal context message, built as omp 19.4.0 and later build it: the goal's prompt in the `goalContext` slot. */
 function contextFor(goal: Goal): string {
-	return prompt.render(contextTemplate, { goalContext: renderGoalPrompt("active", goal) });
+	const document = prompt.doc(contextTemplate, {});
+	document.block("goalContext").append(renderGoalPrompt("active", goal));
+	return document.render();
 }
 
 async function snapshotGoal(): Promise<Goal | null> {
