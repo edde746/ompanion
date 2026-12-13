@@ -89,7 +89,11 @@ export function awaitingReply(view: SessionView): boolean {
   ) {
     return false;
   }
-  return !view.transcript.some(isProducing);
+  // Output normally belongs to the newest item, not the first message of the session.
+  for (let i = view.transcript.length - 1; i >= 0; i--) {
+    if (isProducing(view.transcript[i]!)) return false;
+  }
+  return true;
 }
 
 /** Whether `item` is producing something the reader can see right now: a streaming message with a row on screen, or a running tool. */
@@ -336,15 +340,33 @@ const itemRows = new WeakMap<TranscriptItem, readonly TranscriptRow[]>();
  */
 export const partChars = 1500;
 
+/** Only the live text block keeps a checkpoint. Everything before its last segment has a complete blank line. */
+interface TextProgress {
+  math?: { source: string; rewritten: string };
+  packed?: { prefix: string; parts: string[]; current: string };
+}
+
 /**
  * `text` in parts of at most `partChars` (a single longer segment stays whole), cut between markdown segments. Math is
  * rewritten first, so `$$` blocks stay in one part. Parts of a growing text only change at its end.
  */
-export function textParts(text: string): string[] {
+export function textParts(text: string, progress?: TextProgress): string[] {
   if (text.length <= partChars) return [text];
-  const parts: string[] = [];
-  let current = "";
-  for (const segment of splitStreamSegments(rewriteDollarMath(text))) {
+  const source = rewriteDollarMath(text, progress);
+  // Compare after math rewriting: a closing $$ or backtick can change earlier markdown. CR normalization in
+  // splitStreamSegments changes source offsets, so only checkpoint LF text.
+  const packed = progress?.packed;
+  const resume = packed && source.startsWith(packed.prefix) ? packed : undefined;
+  const segments = splitStreamSegments(source.slice(resume?.prefix.length ?? 0));
+  const parts = resume ? resume.parts.slice() : [];
+  let current = resume?.current ?? "";
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!;
+    if (progress && i > 0 && i === segments.length - 1 && !source.includes("\r")) {
+      // Only whitespace follows the last segment. Save the packing state before it: growth can move it to a new row.
+      const prefix = source.slice(0, source.lastIndexOf(segment));
+      progress.packed = { prefix, parts: parts.slice(), current };
+    }
     if (current.length > 0 && current.length + segment.length > partChars) {
       parts.push(current);
       current = "";
@@ -415,6 +437,7 @@ export class TranscriptRowModel {
   /** Index in `rows` of each item's first row, or of the next row shown when the item shows none. */
   private readonly itemRow: number[] = [];
   private readonly turns: Turn[] = [];
+  private progress: TextProgress | undefined;
 
   constructor(options: { isOpen?: (head: TranscriptItem) => boolean } = {}) {
     this.isOpen = options.isOpen;
@@ -552,10 +575,17 @@ export class TranscriptRowModel {
 
   private truncate(item: number): void {
     if (item >= this.itemStart.length) return;
+    // Visit only the old suffix. The prefix can hold hundreds of calls during every token of the next answer.
+    for (let index = item; index < this.items.length; index++) {
+      const old = this.items[index]!;
+      if (old.kind === "ToolResultItem") this.results.delete(old.toolCallId);
+      if (old.kind !== "AssistantItem") continue;
+      for (const block of old.content) {
+        if (block.kind === "ToolCallBlock" && this.callOwner.get(block.id) === index) this.callOwner.delete(block.id);
+      }
+    }
     this.all.length = this.itemStart[item]!;
     this.itemStart.length = item;
-    for (const [callId, owner] of this.callOwner) if (owner >= item) this.callOwner.delete(callId);
-    for (const [callId, result] of this.results) if (result >= item) this.results.delete(callId);
   }
 
   private append(item: TranscriptItem, index: number): void {
@@ -566,13 +596,14 @@ export class TranscriptRowModel {
       if (owner !== undefined && owner < index) return;
     }
     if (item.kind === "AssistantItem") {
-      for (const call of assistantItemToolCalls(item)) {
-        if (!this.callOwner.has(call.id)) this.callOwner.set(call.id, index);
+      for (const block of item.content) {
+        if (block.kind === "ToolCallBlock" && !this.callOwner.has(block.id)) this.callOwner.set(block.id, index);
       }
     }
     let rows = itemRows.get(item);
     if (rows === undefined) {
-      rows = rowsOf(item);
+      if (item.kind === "AssistantItem") this.progress = item.streaming ? (this.progress ?? {}) : undefined;
+      rows = rowsOf(item, this.progress);
       itemRows.set(item, rows);
     }
     // Whether a retry failed depends on the next assistant message, so that footer is not cached with the item.
@@ -807,10 +838,10 @@ function startsTurn(item: TranscriptItem): boolean {
   return item.kind === "UserItem" || item.kind === "HiddenPromptItem";
 }
 
-function rowsOf(item: TranscriptItem): readonly TranscriptRow[] {
+function rowsOf(item: TranscriptItem, progress?: TextProgress): readonly TranscriptRow[] {
   switch (item.kind) {
     case "AssistantItem":
-      return assistantRows(item);
+      return assistantRows(item, progress);
     case "ToolResultItem":
       return [toolRowOrphan({ orphan: item })];
     case "HiddenPromptItem":
@@ -823,7 +854,7 @@ function rowsOf(item: TranscriptItem): readonly TranscriptRow[] {
   }
 }
 
-function assistantRows(item: AssistantItem): TranscriptRow[] {
+function assistantRows(item: AssistantItem, progress?: TextProgress): TranscriptRow[] {
   const rows: TranscriptRow[] = [];
   const content: readonly ContentBlock[] = item.content;
   for (let index = 0; index < content.length; index++) {
@@ -832,7 +863,7 @@ function assistantRows(item: AssistantItem): TranscriptRow[] {
     switch (block.kind) {
       case "TextBlock": {
         if (block.text.trim().length === 0) break;
-        const parts = textParts(block.text);
+        const parts = textParts(block.text, live ? progress : undefined);
         for (let part = 0; part < parts.length; part++) {
           const previous = part === 0 ? undefined : parts[part - 1];
           rows.push(assistantTextRow({ item, index, text: parts[part]!, part, previous }));

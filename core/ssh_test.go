@@ -581,7 +581,7 @@ func TestSSHClosedAfterConnect(t *testing.T) {
 	done := make(chan dispatched, 1)
 	// The connect as Handle runs it, up to its response.
 	go func() {
-		_, after, err := h.core.dispatch(h.core.page.Load(), "ssh.connect", params)
+		_, after, err := h.core.dispatch(h.core.page.Load(), &request{Method: "ssh.connect", Params: params})
 		done <- dispatched{after, err}
 	}()
 	prompt := h.event()

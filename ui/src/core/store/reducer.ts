@@ -347,6 +347,10 @@ export function withMessages(
   return seed(view, items);
 }
 
+// A session retains the same immutable JSON objects across appends and earlier pages. Key by the object, not the
+// entry id: a fresh read of the same id can carry different data, and different sessions can share ids.
+const decodedEntries = new WeakMap<JsonObject, TranscriptItem>();
+
 /**
  * Merges the display transcript of the branch that ends at [leafId], from a `get_entries` result: the messages, custom
  * messages, compaction dividers, branch summaries and model and thinking changes on that path, each keyed by its entry
@@ -362,13 +366,20 @@ export function withEntries(
   const path = branchPath(entries, options.leafId);
   const items: TranscriptItem[] = [];
   for (let i = 0; i < path.length; i++) {
-    if (replacedSnapcompact(path[i] as JsonObject, path[i + 1])) continue;
-    const item = decodeEntry(path[i] as JsonObject);
+    const entry = path[i]!;
+    if (replacedSnapcompact(entry, path[i + 1])) continue;
+    let item = decodedEntries.get(entry);
+    if (!item) {
+      item = decodeEntry(entry);
+      if (item) decodedEntries.set(entry, item);
+    }
     // The model and thinking level a session starts with are settings, not changes; get_state reports them.
     if (item === undefined) continue;
     if (items.length === 0 && (item.kind === "ModelChangeItem" || item.kind === "ThinkingChangeItem")) continue;
     items.push(item);
   }
+  // With no live rows there is nothing to merge. Unlike get_messages, the branch has a unique entry id per key.
+  if (view.transcript.length === 0) return { ...view, transcript: items, historyLength: items.length };
   return seed(view, items);
 }
 
@@ -1423,6 +1434,7 @@ function insertIfAbsent(view: SessionView, item: TranscriptItem | undefined): Se
 
 /** [incoming] under [existing]'s key, keeping what only the live frames knew. */
 function mergeItem(existing: TranscriptItem, incoming: TranscriptItem): TranscriptItem {
+  if (existing === incoming) return existing;
   const entryId = incoming.entryId ?? existing.entryId;
   if (existing.kind === "AssistantItem" && incoming.kind === "AssistantItem") {
     return {
@@ -1545,12 +1557,10 @@ function branchPath(entries: readonly JsonObject[], leafId: string | undefined):
   const byId = new Map<string, JsonObject>();
   for (const entry of entries) byId.set(string(entry, "id"), entry);
   const path: JsonObject[] = [];
-  const seen = new Set<string>();
   let current: JsonObject | undefined = byId.get(leafId) ?? entries[entries.length - 1];
   while (current !== undefined) {
-    const id = string(current, "id");
-    if (seen.has(id)) break;
-    seen.add(id);
+    // Removing visited entries also terminates a parent cycle without a second index.
+    byId.delete(string(current, "id"));
     path.push(current);
     const parentId = optString(current, "parentId");
     current = parentId === undefined ? undefined : byId.get(parentId);

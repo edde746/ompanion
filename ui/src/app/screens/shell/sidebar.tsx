@@ -14,9 +14,10 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import type { SessionSummary } from "../../../core/host/session_listing";
 import type { MachineRuntime } from "../../../core/session/machine_runtime";
 import { useMachines, useSessionPins, useSessionReads, useSessions, useSettings, useShell } from "../../app_state";
-import { t } from "../../i18n/i18n";
+import { currentLocale, t } from "../../i18n/i18n";
 import type { Machine } from "../../models/machine";
 import { preloadAfterBoot } from "../../preload";
 import { Prefs } from "../../providers/settings_provider";
@@ -120,7 +121,7 @@ export function Sidebar(props: SidebarProps) {
   // This computer starts expanded and connected; SSH machines connect when opened, so the app never dials (and
   // prompts for) machines the user did not ask for.
   const isExpanded = (machine: Machine) => expanded().get(machine.id) ?? machine.kind === "LocalMachine";
-  const searching = () => query().trim() !== "";
+  const searching = createMemo(() => query().trim() !== "");
 
   function focusSearch() {
     if (!searchOpen()) {
@@ -207,32 +208,53 @@ export function Sidebar(props: SidebarProps) {
     },
   );
 
+  const listings = createMemo(() => {
+    const open = sessions.openSessions();
+    return machines.machines().map((machine) => {
+      const listing = sessions.listingOf(machine);
+      const local = open.filter((session) => sessions.machineOf(session)?.id === machine.id);
+      const paths = local.map((session) => session.sessionPath);
+      return { machine, listing, local, paths, entries: sidebarEntries(listing.sessions, local) };
+    });
+  });
+
+  // Parse first-message names once per search, until a fresh listing or a change to the translated fallback.
+  const searchTitle = createMemo(() => {
+    if (!searching()) return sidebarEntryTitle;
+    listings();
+    currentLocale();
+    const titles = new Map<SessionSummary, string>();
+    return (entry: SidebarEntry) => {
+      const summary = entry.summary;
+      if (entry.session || !summary || summary.title || !summary.firstMessage) return sidebarEntryTitle(entry);
+      let title = titles.get(summary);
+      if (title === undefined) titles.set(summary, (title = sidebarEntryTitle(entry)));
+      return title;
+    };
+  });
+
   // The rows, and the time their relative times count from: both as of the last change to what the sidebar shows.
   const tree = createMemo(() => {
     statusChanges();
-    const open = sessions.openSessions();
     const nowMs = Date.now();
     const idleDays = settings.get(Prefs.hideIdleProjects);
     const idleMs = idleDays === "off" ? undefined : Number(idleDays) * 24 * 60 * 60 * 1000;
     const rows = sidebarRows(
-      machines.machines().map((machine) => {
-        const listing = sessions.listingOf(machine);
-        return {
-          machine,
-          status: sessions.runtimeFor(machine).status,
-          listing,
-          entries: sidebarEntries(
-            listing.sessions,
-            open.filter((session) => sessions.machineOf(session)?.id === machine.id),
-          ),
-          expanded: isExpanded(machine),
-        };
-      }),
+      listings().map(({ machine, listing, local, paths, entries }) => ({
+        machine,
+        status: sessions.runtimeFor(machine).status,
+        listing,
+        // An open run can switch files without replacing its listing.
+        entries: local.every((session, i) => session.sessionPath === paths[i])
+          ? entries
+          : sidebarEntries(listing.sessions, local),
+        expanded: isExpanded(machine),
+      })),
       {
         pins: pins.pins(),
         collapsed: (machineId, cwd) => settings.get(Prefs.projectCollapsed(machineId, cwd)),
         showAll: (machineId, cwd) => showAll().has(placeKey(machineId, cwd)),
-        title: sidebarEntryTitle,
+        title: searchTitle(),
         idle:
           idleMs === undefined
             ? undefined

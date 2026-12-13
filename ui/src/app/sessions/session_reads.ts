@@ -260,19 +260,24 @@ export class SessionReads {
       for (const summary of summaries) {
         const key = fileKey(machineId, summary.path);
         const marker = this.markers.get(key);
-        const live = [...this.live].find(
-          ([session, watch]) => watch.machineId === machineId && SessionsProvider.holds(session, summary),
-        );
-        const read = this.closedRead.has(key) || (live !== undefined && !live[1].unread);
-        if (marker === undefined || (read && summary.modifiedMs > marker.seenModified)) {
-          updates.push({ machineId, path: summary.path, seenModified: summary.modifiedMs });
+        if (marker !== undefined) {
+          if (summary.modifiedMs <= marker.seenModified) continue;
+          if (!this.closedRead.has(key) && !this.openAndRead(machineId, summary)) continue;
         }
+        updates.push({ machineId, path: summary.path, seenModified: summary.modifiedMs });
       }
-      for (const key of [...this.closedRead]) if (key.startsWith(`${machineId}\u0000`)) this.closedRead.delete(key);
+      for (const key of this.closedRead) if (key.startsWith(`${machineId}\u0000`)) this.closedRead.delete(key);
     }
     if (updates.length === 0) return;
     this.advance(updates);
     this.notify();
+  }
+
+  private openAndRead(machineId: string, summary: SessionSummary): boolean {
+    for (const [session, watch] of this.live) {
+      if (watch.machineId === machineId && SessionsProvider.holds(session, summary)) return !watch.unread;
+    }
+    return false;
   }
 
   /** Moves the markers in `updates` to their times and persists them. */

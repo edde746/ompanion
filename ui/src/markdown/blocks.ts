@@ -441,10 +441,15 @@ const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/;
  * inline code spans. An inline `$` follows Pandoc's rule: the opening `$` has a non-space right after it, the closing
  * `$` a non-space right before it and no digit after it, both on one line, so prices like "$5 and $10" stay text.
  */
-export function rewriteDollarMath(source: string): string {
+export function rewriteDollarMath(source: string, progress?: { math?: { source: string; rewritten: string } }): string {
   if (!source.includes("$")) return source;
-  let out = "";
-  const lines = source.split("\n");
+  // A complete fence closes the preceding inline chunk. Nothing appended later can close a math or code span
+  // before that boundary. A partial closing line can still turn back into code, so wait for its newline.
+  const previous = progress?.math;
+  const resume = previous && source.startsWith(previous.source) ? previous : undefined;
+  let out = resume?.rewritten ?? "";
+  let offset = resume?.source.length ?? 0;
+  const lines = source.slice(offset).split("\n");
   let chunk: string[] = [];
   let fence: string | undefined;
   let fenceRun = 0;
@@ -456,6 +461,7 @@ export function rewriteDollarMath(source: string): string {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const newline = i < lines.length - 1 ? "\n" : "";
+    offset += line.length + 1;
     if (fence !== undefined) {
       out += line + newline;
       const trimmed = line.trimStart();
@@ -465,6 +471,7 @@ export function rewriteDollarMath(source: string): string {
         trimmed.replaceAll(fence, "").trim() === ""
       ) {
         fence = undefined;
+        if (progress && newline) progress.math = { source: source.slice(0, offset), rewritten: out };
       }
       continue;
     }

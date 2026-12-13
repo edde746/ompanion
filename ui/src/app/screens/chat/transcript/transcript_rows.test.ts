@@ -269,6 +269,31 @@ test("a long text block is split into parts at segment boundaries; earlier parts
   expect(before.every((row) => row.text.length <= partChars)).toBe(true);
 });
 
+test("streaming markdown matches a fresh split after fences, delayed math closers, corrections and repacking", () => {
+  const model = new TranscriptRowModel();
+  const first = `${"x".repeat(partChars - 10)}\n\n`;
+  const block = "```ts\nconst price = '$1';\n\n```";
+  const prefix = `${first}short\n\n${block}\n\n`;
+  for (const source of [
+    first + "short",
+    first + "short text that must move to another row",
+    first + block,
+    first + block + " not a close\n\n$x$",
+    prefix + "$$a\n\nb",
+    prefix + "$$a\n\nb$$\n\nnext",
+    prefix + "`code $x$\n\ncontinues",
+    prefix + "`code $x$\n\ncontinues`\n\nnext",
+    prefix + "new\n\nnew\n\nnew",
+    prefix.replaceAll("\n", "\r\n") + "changed",
+    first + "replacement",
+    "short",
+  ]) {
+    model.update([assistant(1, [text(source)], { streaming: true })]);
+    const fresh = rowsOf([assistant(1, [text(source)], { streaming: true })]);
+    expect(model.rows).toEqual(fresh);
+  }
+});
+
 describe("turns fold", () => {
   const q1 = user(1000, "a");
   const s1 = assistant(2000, [text("Looking."), call("c1")], { stopReason: "toolUse" });

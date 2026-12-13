@@ -125,6 +125,9 @@ type request struct {
 	ID     *int64          `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+
+	// Ordered stream methods decode their params when reserving their turn, before dispatch.
+	stream, data string
 }
 
 type errorBody struct {
@@ -169,19 +172,29 @@ func (c *Core) Handle(message string) {
 		return
 	}
 	page := c.page.Load()
+	flow, err := req.orderedStream()
 	var wait, done chan struct{}
-	if id, flow := orderedStream(req.Method, req.Params); id != "" {
-		wait, done = c.takeTurn(id, flow)
+	if req.stream != "" {
+		wait, done = c.takeTurn(req.stream, flow)
 	}
 	go func() {
 		if wait != nil {
 			<-wait
 			defer close(done)
 		}
-		result, after, err := c.dispatch(page, req.Method, req.Params)
-		response := map[string]any{"id": *req.ID, "result": result}
+		var result any
+		var after func()
+		if err == nil {
+			result, after, err = c.dispatch(page, &req)
+		}
+		var response any
 		if err != nil {
 			response = map[string]any{"id": *req.ID, "error": errorResponse(err)}
+		} else {
+			response = struct {
+				ID     int64 `json:"id"`
+				Result any   `json:"result"`
+			}{*req.ID, result}
 		}
 		// SetEmit counts the page before it releases what is open: what this request opened is released there, or
 		// here.
@@ -197,7 +210,8 @@ func (c *Core) Handle(message string) {
 }
 
 // dispatch runs one method for the page that sent it. after, when not nil, runs once the response has been emitted.
-func (c *Core) dispatch(page uint64, method string, params json.RawMessage) (result any, after func(), err error) {
+func (c *Core) dispatch(page uint64, req *request) (result any, after func(), err error) {
+	method, params := req.Method, req.Params
 	switch method {
 	case "core.info":
 		return c.info(), nil, nil
@@ -264,15 +278,13 @@ func (c *Core) dispatch(page uint64, method string, params json.RawMessage) (res
 	case "ssh.check":
 		return noAfter(c.sshCheck(params))
 	case "stream.write":
-		return noAfter(c.streamWrite(params))
+		return noAfter(c.streamWrite(req.stream, req.data))
 	case "stream.closeStdin":
-		return noAfter(c.streamCloseStdin(params))
+		return noAfter(c.streamCloseStdin(req.stream))
 	case "stream.kill":
 		return noAfter(c.streamKill(params))
-	case "stream.pause":
-		return noAfter(c.streamFlow(params, true))
-	case "stream.resume":
-		return noAfter(c.streamFlow(params, false))
+	case "stream.pause", "stream.resume":
+		return noAfter(c.streamFlow(req.stream, method == "stream.pause"))
 	case "fs.home", "fs.stat", "fs.list", "fs.read", "fs.write", "fs.mkdir", "fs.remove", "fs.removeDir", "fs.rename",
 		"fs.touch", "fs.download", "fs.upload":
 		return noAfter(c.fs(method, params))
@@ -340,21 +352,17 @@ func (c *Core) flood(page uint64, params json.RawMessage) (any, func(), error) {
 		return nil, nil, errors.New("core.flood needs bytes >= 0 and chunk > 0")
 	}
 	id := c.newID("s")
-	event := func(name string, params any) bool {
-		return c.sendTo(page, map[string]any{"event": name, "params": params})
-	}
 	data := func(chunk []byte) bool {
-		return event("stream.data", map[string]string{"stream": id, "fd": "stdout", "data": string(chunk)})
+		return c.sendTo(page, event{"stream.data", streamData{streamText(chunk), "stdout", id}})
 	}
 	return map[string]string{"stream": id}, func() {
-		var line strings.Builder
-		pending := make([]byte, 0, p.Chunk)
+		line := make([]byte, 0, 64)
+		pending := make([]byte, 0, min(p.Chunk, p.Bytes))
 		for n, left := 0, p.Bytes; left > 0; n++ {
-			line.Reset()
-			line.WriteString("flood ")
-			line.WriteString(strconv.Itoa(n))
-			line.WriteString(" abcdefghijklmnopqrstuvwxyz0123456789\n")
-			text := line.String()
+			line = append(line[:0], "flood "...)
+			line = strconv.AppendInt(line, int64(n), 10)
+			line = append(line, " abcdefghijklmnopqrstuvwxyz0123456789\n"...)
+			text := line
 			if len(text) > left {
 				text = text[:left]
 			}
@@ -375,7 +383,7 @@ func (c *Core) flood(page uint64, params json.RawMessage) (any, func(), error) {
 		if len(pending) > 0 && !data(pending) {
 			return
 		}
-		event("stream.exit", map[string]any{"stream": id, "code": 0})
+		c.sendTo(page, event{"stream.exit", map[string]any{"stream": id, "code": 0}})
 	}, nil
 }
 
@@ -387,13 +395,14 @@ func (c *Core) newID(prefix string) string {
 	return prefix + strconv.Itoa(c.nextID)
 }
 
-// Event emits one event.
-func (c *Core) Event(name string, params any) {
-	c.send(map[string]any{"event": name, "params": params})
+type event struct {
+	Name   string `json:"event"`
+	Params any    `json:"params"`
 }
 
-func (c *Core) send(message any) {
-	c.emitTo(message, func() bool { return true })
+// Event emits one event.
+func (c *Core) Event(name string, params any) {
+	c.emitTo(event{name, params}, func() bool { return true })
 }
 
 // sendTo sends message if page is still the listener's page, and reports whether it did.
@@ -403,8 +412,9 @@ func (c *Core) sendTo(page uint64, message any) bool {
 
 // emitTo emits message if current, asked holding emitMu, holds: SetEmit swaps the listener holding it.
 func (c *Core) emitTo(message any, current func() bool) bool {
-	data, err := json.Marshal(message)
-	if err != nil {
+	// Encode into the listener's string rather than copying a marshaled byte slice again under emitMu.
+	var data strings.Builder
+	if err := json.NewEncoder(&data).Encode(message); err != nil {
 		// Every message is built here from plain values: a failure is a bug, not input.
 		panic(fmt.Sprintf("core: encoding a message: %v", err))
 	}
@@ -414,7 +424,7 @@ func (c *Core) emitTo(message any, current func() bool) bool {
 		return false
 	}
 	if c.emit != nil {
-		c.emit(string(data))
+		c.emit(strings.TrimSuffix(data.String(), "\n")) // Encode appends a newline.
 	}
 	return true
 }

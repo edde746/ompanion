@@ -178,23 +178,33 @@ func (c *Core) resumeStreamsOf(machine string) {
 	}
 }
 
-// orderedStream returns the stream an ordered method names and whether it is a flow method (stream.pause,
-// stream.resume) rather than an input one (stream.write, stream.closeStdin); "" for any other request.
-func orderedStream(method string, params json.RawMessage) (id string, flow bool) {
-	switch method {
-	case "stream.write", "stream.closeStdin":
+// orderedStream decodes an ordered request once, so finding the stream doesn't mean parsing a large write twice.
+// It reports whether the request takes a flow turn rather than an input turn.
+func (r *request) orderedStream() (flow bool, err error) {
+	switch r.Method {
+	case "stream.write":
+		p, err := decode[struct {
+			Stream string `json:"stream"`
+			Data   string `json:"data"`
+		}](r.Params)
+		if err != nil {
+			// A malformed data field still waits its turn if the stream id is valid.
+			s, _ := decode[streamParams](r.Params)
+			r.stream = s.Stream
+			return false, err
+		}
+		r.stream, r.data = p.Stream, p.Data
+		r.Params = nil
+		return false, nil
+	case "stream.closeStdin":
 	case "stream.pause", "stream.resume":
 		flow = true
 	default:
-		return "", false
+		return false, nil
 	}
-	var p struct {
-		Stream string `json:"stream"`
-	}
-	if json.Unmarshal(params, &p) != nil {
-		return "", false
-	}
-	return p.Stream, flow
+	p, err := decode[streamParams](r.Params)
+	r.stream = p.Stream
+	return flow, err
 }
 
 // takeTurn reserves the next turn among a stream's input or flow requests. The request runs after wait is closed
@@ -219,23 +229,18 @@ type streamParams struct {
 	Stream string `json:"stream"`
 }
 
-func (c *Core) streamWrite(params json.RawMessage) (any, error) {
-	p, err := decode[struct {
-		Stream string `json:"stream"`
-		Data   string `json:"data"`
-	}](params)
+func (c *Core) streamWrite(id, text string) (any, error) {
+	s, err := c.stream(id)
 	if err != nil {
 		return nil, err
 	}
-	s, err := c.stream(p.Stream)
-	if err != nil {
-		return nil, err
-	}
-	data := []byte(p.Data)
+	var data []byte
 	if s.binary {
-		if data, err = base64.StdEncoding.DecodeString(p.Data); err != nil {
+		if data, err = base64.StdEncoding.DecodeString(text); err != nil {
 			return nil, fmt.Errorf("%s takes base64 data: %w", s.id, err)
 		}
+	} else {
+		data = []byte(text)
 	}
 	if _, err := s.stdin.Write(data); err != nil {
 		return nil, fmt.Errorf("writing to %s: %w", s.id, err)
@@ -243,12 +248,8 @@ func (c *Core) streamWrite(params json.RawMessage) (any, error) {
 	return struct{}{}, nil
 }
 
-func (c *Core) streamCloseStdin(params json.RawMessage) (any, error) {
-	p, err := decode[streamParams](params)
-	if err != nil {
-		return nil, err
-	}
-	s, err := c.stream(p.Stream)
+func (c *Core) streamCloseStdin(id string) (any, error) {
+	s, err := c.stream(id)
 	if err != nil {
 		return nil, err
 	}
@@ -279,12 +280,8 @@ func (c *Core) streamKill(params json.RawMessage) (any, error) {
 }
 
 // streamFlow runs stream.pause (pause true) or stream.resume.
-func (c *Core) streamFlow(params json.RawMessage, pause bool) (any, error) {
-	p, err := decode[streamParams](params)
-	if err != nil {
-		return nil, err
-	}
-	s, err := c.stream(p.Stream)
+func (c *Core) streamFlow(id string, pause bool) (any, error) {
+	s, err := c.stream(id)
 	if err != nil {
 		return nil, err
 	}
@@ -339,18 +336,17 @@ type output struct {
 	s    *stream
 	fd   string
 
-	// mu guards pending, spare, scheduled, last and closed.
-	mu        sync.Mutex
-	pending   []byte    // written, not sent yet
-	spare     []byte    // the buffer pending swaps with
-	scheduled bool      // a timer sends pending
-	last      time.Time // when pending was last taken to be sent
-	closed    bool      // flush ran: later writes fail
+	// mu guards pending, spare, timer, last and closed.
+	mu      sync.Mutex
+	pending []byte      // written, not sent yet
+	spare   []byte      // the buffer pending swaps with
+	timer   *time.Timer // sends pending unless it fills first
+	last    time.Time   // when pending was last taken to be sent
+	closed  bool        // flush ran: later writes fail
 
-	// sendMu orders sends: pending is taken and emitted holding it. It guards buf and carry.
+	// sendMu orders sends: pending is taken and emitted holding it. It guards carry.
 	sendMu sync.Mutex
-	buf    []byte
-	carry  int // bytes at the start of buf: an unfinished UTF-8 sequence from the previous send
+	carry  []byte // an unfinished UTF-8 sequence from the previous send
 }
 
 func (c *Core) output(s *stream, fd string) *output {
@@ -368,11 +364,13 @@ func (o *output) Write(p []byte) (int, error) {
 		return 0, os.ErrClosed
 	}
 	o.pending = append(o.pending, p...)
-	wait := coalesceWindow - time.Since(o.last)
-	now := len(o.pending) >= coalesceMax || (wait <= 0 && !o.scheduled)
-	if !now && !o.scheduled {
-		o.scheduled = true
-		time.AfterFunc(wait, o.send)
+	now := len(o.pending) >= coalesceMax
+	if !now && o.timer == nil {
+		wait := coalesceWindow - time.Since(o.last)
+		now = wait <= 0
+		if !now {
+			o.timer = time.AfterFunc(wait, o.send)
+		}
 	}
 	o.mu.Unlock()
 	if now {
@@ -386,28 +384,34 @@ func (o *output) send() {
 	o.sendMu.Lock()
 	defer o.sendMu.Unlock()
 	o.mu.Lock()
-	chunk := o.pending
-	o.pending, o.spare = o.spare[:0], nil
-	o.scheduled = false
-	if len(chunk) > 0 {
-		o.last = time.Now()
+	if o.timer != nil {
+		o.timer.Stop()
+		o.timer = nil
 	}
-	o.mu.Unlock()
-	if len(chunk) == 0 {
+	if len(o.pending) == 0 {
+		o.mu.Unlock()
 		return
 	}
+	chunk := o.pending
+	o.pending, o.spare = o.spare[:0], nil
+	o.last = time.Now()
+	o.mu.Unlock()
 	o.s.whenRunning(func() {
 		switch {
 		case o.s.quiet:
 		case o.s.binary:
-			o.core.data(o.s.id, o.fd, base64.StdEncoding.EncodeToString(chunk))
+			o.data(chunk) // encoding/json encodes []byte directly as base64.
 		default:
-			o.buf = append(o.buf[:o.carry], chunk...)
-			end := completeUTF8(o.buf)
-			if end > 0 {
-				o.core.data(o.s.id, o.fd, string(o.buf[:end]))
+			text := chunk
+			if len(o.carry) > 0 {
+				o.carry = append(o.carry, chunk...)
+				text = o.carry
 			}
-			o.carry = copy(o.buf, o.buf[end:])
+			end := completeUTF8(text)
+			if end > 0 {
+				o.data(streamText(text[:end]))
+			}
+			o.carry = append(o.carry[:0], text[end:]...)
 		}
 	})
 	o.mu.Lock()
@@ -425,15 +429,27 @@ func (o *output) flush() {
 	o.sendMu.Lock()
 	defer o.sendMu.Unlock()
 	o.s.whenRunning(func() {
-		if o.carry > 0 && !o.s.quiet {
-			o.core.data(o.s.id, o.fd, string(o.buf[:o.carry]))
-			o.carry = 0
+		if len(o.carry) > 0 && !o.s.quiet {
+			o.data(streamText(o.carry))
+			o.carry = nil
 		}
 	})
 }
 
-func (c *Core) data(id, fd, data string) {
-	c.Event("stream.data", map[string]string{"stream": id, "fd": fd, "data": data})
+// streamText lets encoding/json quote a chunk as text without first copying it into a string.
+// Emission is synchronous: the chunk isn't reused until the encoder has consumed it.
+type streamText []byte
+
+func (text streamText) MarshalText() ([]byte, error) { return text, nil }
+
+type streamData struct {
+	Data   any    `json:"data"` // streamText for text, []byte for binary
+	FD     string `json:"fd"`
+	Stream string `json:"stream"`
+}
+
+func (o *output) data(data any) {
+	o.core.Event("stream.data", streamData{data, o.fd, o.s.id})
 }
 
 // inflater is the stdout of a stream started with `inflate`: its command writes raw deflate (RFC 1951), flushed after

@@ -39,7 +39,7 @@ function isEndMark(root: HTMLElement, node: Node): boolean {
 
 /** The units of `root` in order, each with the length it has in the draft's text. */
 function* units(root: HTMLElement, node: Node = root): Generator<{ node: Node; length: number }> {
-  for (const child of Array.from(node.childNodes)) {
+  for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child instanceof Text) yield { node: child, length: child.data.length };
     else if (isChip(child)) yield { node: child, length: 1 };
     else if (child instanceof HTMLBRElement) yield { node: child, length: isEndMark(root, child) ? 0 : 1 };
@@ -48,6 +48,7 @@ function* units(root: HTMLElement, node: Node = root): Generator<{ node: Node; l
 }
 
 function serialize(root: HTMLElement): string {
+  if (root.firstChild instanceof Text && root.firstChild === root.lastChild) return root.firstChild.data;
   let text = "";
   for (const { node, length } of units(root)) {
     if (node instanceof Text) text += node.data;
@@ -57,30 +58,35 @@ function serialize(root: HTMLElement): string {
   return text;
 }
 
+function unitLength(root: HTMLElement, node: Node): number {
+  if (node instanceof Text) return node.data.length;
+  if (isChip(node)) return 1;
+  if (node instanceof HTMLBRElement) return isEndMark(root, node) ? 0 : 1;
+  let length = 0;
+  for (const unit of units(root, node)) length += unit.length;
+  return length;
+}
+
 /** The draft's offset of the DOM point (`node`, `offset`) in `root`. */
 function offsetOf(root: HTMLElement, node: Node, offset: number): number {
+  if (node === root.firstChild && node instanceof Text) return offset;
   // A point inside a chip is before it, or after it past its start.
   const chip = node instanceof Element ? node.closest(`[${chipAttribute}]`) : node.parentElement?.closest(`[${chipAttribute}]`);
   if (chip && root.contains(chip)) {
     const parent = chip.parentNode!;
     return offsetOf(root, parent, Array.prototype.indexOf.call(parent.childNodes, chip) + (offset > 0 ? 1 : 0));
   }
+  // Count each preceding subtree once. Testing every unit against every child is quadratic for chip-heavy drafts.
   let count = 0;
-  if (node instanceof Text) {
-    for (const unit of units(root)) {
-      if (unit.node === node) return count + offset;
-      count += unit.length;
-    }
-    return count;
+  if (node instanceof Text) count = offset;
+  else {
+    let child = node.firstChild;
+    for (let i = 0; child && i < offset; i++, child = child.nextSibling) count += unitLength(root, child);
   }
-  // An element point is before its child at `offset`: the units inside the children before it come first.
-  const before = Array.from(node.childNodes).slice(0, offset);
-  for (const unit of units(root)) {
-    if (!before.some((child) => child === unit.node || child.contains(unit.node))) {
-      if (node === root || node.contains(unit.node)) return count;
-      continue;
+  for (let current: Node | null = node; current && current !== root; current = current.parentNode) {
+    for (let sibling = current.previousSibling; sibling; sibling = sibling.previousSibling) {
+      count += unitLength(root, sibling);
     }
-    count += unit.length;
   }
   return count;
 }
@@ -115,12 +121,11 @@ export function ComposerField(props: ComposerFieldProps) {
   /** The field's selection in the draft's offsets, or undefined while it is outside the field. */
   function selection(): TextSelection | undefined {
     const current = document.getSelection();
-    if (!current || current.rangeCount === 0 || !root.contains(current.anchorNode)) return undefined;
+    if (!current || current.rangeCount === 0) return undefined;
     const range = current.getRangeAt(0);
-    return {
-      start: offsetOf(root, range.startContainer, range.startOffset),
-      end: offsetOf(root, range.endContainer, range.endOffset),
-    };
+    if (!root.contains(range.commonAncestorContainer)) return undefined;
+    const start = offsetOf(root, range.startContainer, range.startOffset);
+    return { start, end: range.collapsed ? start : offsetOf(root, range.endContainer, range.endOffset) };
   }
 
   function sync() {
@@ -138,15 +143,14 @@ export function ComposerField(props: ComposerFieldProps) {
       createRoot((dispose) => {
         disposeChips = dispose;
         const built: Node[] = [];
-        let plain = "";
-        for (const character of value.text) {
-          const chip = character >= "\uE000" && character <= "\uF8FF" ? chips.get(character) : undefined;
-          if (chip === undefined) {
-            plain += character;
-            continue;
-          }
-          if (plain.length > 0) built.push(document.createTextNode(plain));
-          plain = "";
+        let from = 0;
+        for (let i = 0; chips.size > 0 && i < value.text.length; i++) {
+          const character = value.text[i]!;
+          if (character < "\uE000" || character > "\uF8FF") continue;
+          const chip = chips.get(character);
+          if (!chip) continue;
+          if (i > from) built.push(document.createTextNode(value.text.slice(from, i)));
+          from = i + 1;
           const element = document.createElement("span");
           element.className = "composer-field-chip";
           element.contentEditable = "false";
@@ -154,7 +158,7 @@ export function ComposerField(props: ComposerFieldProps) {
           element.append(modelChipSpan(chip.name) as Node);
           built.push(element);
         }
-        if (plain.length > 0) built.push(document.createTextNode(plain));
+        if (from < value.text.length) built.push(document.createTextNode(value.text.slice(from)));
         if (value.text.endsWith("\n")) built.push(document.createElement("br"));
         return built;
       }),
@@ -167,7 +171,7 @@ export function ComposerField(props: ComposerFieldProps) {
     if (!current) return;
     const length = draft.text.text.length;
     const start = pointAt(root, at?.start ?? length);
-    const end = pointAt(root, at?.end ?? length);
+    const end = at && at.start !== at.end ? pointAt(root, at.end) : start;
     current.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
   }
 

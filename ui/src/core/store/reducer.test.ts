@@ -717,6 +717,25 @@ describe("seeding", () => {
   });
   const message = (id: string, parentId: string | null, value: JsonObject) => entry(id, parentId, "message", { message: value });
 
+  test("appending history retains old rows; rereading an entry with corrected content updates it", () => {
+    const opening = [message("u", null, user("hi", 1)), message("a", "u", assistant(2, [text("before")]))];
+    const view = withEntries(sessionView(), opening, { leafId: "a" });
+    const tail = message("next", "a", user("again", 3));
+    const appended = withEntries(view, [...opening, tail], { leafId: "next" });
+    expect(appended.transcript[1]).toBe(view.transcript[1]!);
+    const edited = message("a", "u", assistant(2, [text("after")]));
+    const updated = withEntries(appended, [opening[0]!, edited, tail], { leafId: "next" });
+    expect(updated.transcript.map((row) => row.key)).toEqual(["u", "a", "next"]);
+    expect(textOf((updated.transcript[1] as AssistantItem).content)).toBe("after");
+  });
+
+  test("a cyclic branch stops before visiting the same entry twice, even with an unknown leaf", () => {
+    const entries = [message("a", "b", page1[0]!), message("b", "a", page1[1]!)];
+    const view = withEntries(sessionView(), entries, { leafId: "missing" });
+    expect(view.transcript.map((row) => row.key)).toEqual(["a", "b"]);
+    expect(view.historyLength).toBe(2);
+  });
+
   test("entries follow the branch to the leaf with entry ids, dividers and mid-session changes", () => {
     const entries = [
       entry("m0", null, "model_change", { model: "fake/fake-1" }),

@@ -111,14 +111,25 @@ export function sidebarEntries(
   listed: readonly SessionSummary[],
   open: readonly LiveSession[],
 ): readonly SidebarEntry[] {
+  if (open.length === 0) return listed.map((summary) => ({ summary }));
+  const byPath = new Map<string, LiveSession>();
+  for (const session of open) {
+    const path = session.sessionPath;
+    if (path !== undefined && !byPath.has(path)) byPath.set(path, session);
+  }
   const matched = new Set<LiveSession>();
   const entries: SidebarEntry[] = [];
   for (const summary of listed) {
-    const session = open.find((s) => SessionsProvider.holds(s, summary));
+    // A running file can match different sessions by path and by run. Keep the first open one either way.
+    const session =
+      summary.runId === undefined ? byPath.get(summary.path) : open.find((s) => SessionsProvider.holds(s, summary));
     if (session !== undefined) matched.add(session);
     entries.push(session === undefined ? { summary } : { summary, session });
   }
-  return [...open.filter((session) => !matched.has(session)).map((session) => ({ session })), ...entries];
+  if (matched.size < open.length) {
+    entries.unshift(...open.filter((session) => !matched.has(session)).map((session) => ({ session })));
+  }
+  return entries;
 }
 
 /** Where a search matched in a row's text: `start` inclusive, `end` exclusive. */
@@ -297,36 +308,39 @@ export function sidebarRows(
   const { collapsed, showAll, title } = options;
   const needle = (options.query ?? "").trim().toLowerCase();
   const rows: SidebarRowData[] = [];
-  const byId = new Map(machines.map((machine) => [machine.machine.id, machine]));
-  const pinned = new Set<string>();
-  const pinnedRows: SidebarRowData[] = [];
-  for (const pin of options.pins ?? []) {
-    const machine = byId.get(pin.machineId);
-    if (machine === undefined) continue;
-    pinned.add(pinKey(pin.machineId, pin.sessionId));
-    const listed = machine.entries.find((entry) => sidebarEntrySessionId(entry) === pin.sessionId);
-    const entry = { summary: listed?.summary, session: listed?.session, pin };
-    if (needle === "") {
-      pinnedRows.push({ kind: "PinnedRowData", machine, entry });
-      continue;
+  const pinned = new Map<string, Set<string>>();
+  if (options.pins?.length) {
+    const byId = new Map(machines.map((machine) => [machine.machine.id, machine]));
+    for (const pin of options.pins) {
+      const machine = byId.get(pin.machineId);
+      if (machine === undefined) continue;
+      let ids = pinned.get(pin.machineId);
+      if (ids === undefined) pinned.set(pin.machineId, (ids = new Set()));
+      ids.add(pin.sessionId);
+      const listed = machine.entries.find((entry) => sidebarEntrySessionId(entry) === pin.sessionId);
+      const entry = { summary: listed?.summary, session: listed?.session, pin };
+      const match = needle === "" ? undefined : find(title(entry), needle);
+      if (needle !== "" && match === undefined) continue;
+      if (rows.length === 0) rows.push({ kind: "PinnedHeaderRowData" });
+      if (match === undefined) rows.push({ kind: "PinnedRowData", machine, entry });
+      else rows.push({ kind: "PinnedRowData", machine, entry, match });
     }
-    const match = find(title(entry), needle);
-    if (match !== undefined) pinnedRows.push({ kind: "PinnedRowData", machine, entry, match });
-  }
-  if (pinnedRows.length > 0) {
-    rows.push({ kind: "PinnedHeaderRowData" }, ...pinnedRows, { kind: "GapRowData", machineId: "#pinned" });
+    if (rows.length > 0) rows.push({ kind: "GapRowData", machineId: "#pinned" });
   }
   for (const machine of machines) {
     const id = machine.machine.id;
+    rows.push({ kind: "MachineRowData", machine, expanded: machine.expanded || needle !== "" });
+    if (needle === "" && !machine.expanded) continue;
+    const pinnedIds = pinned.get(id);
     const scratchDirs = sidebarMachineScratchDirs(machine);
     const unfiled: SidebarEntry[] = [];
     const byCwd = new Map<string, SidebarEntry[]>();
     // Pinned sessions list on top, yet still keep their project from going idle.
     const pinnedByCwd = new Map<string, SidebarEntry[]>();
     for (const entry of machine.entries) {
-      const sessionId = sidebarEntrySessionId(entry);
+      const sessionId = pinnedIds && sidebarEntrySessionId(entry);
       const cwd = sidebarEntryCwd(entry);
-      const group = sessionId !== undefined && pinned.has(pinKey(id, sessionId)) ? pinnedByCwd : byCwd;
+      const group = sessionId !== undefined && pinnedIds?.has(sessionId) ? pinnedByCwd : byCwd;
       if (group === byCwd && scratchDirs.includes(cwd)) {
         unfiled.push(entry);
       } else {
@@ -336,29 +350,31 @@ export function sidebarRows(
       }
     }
     if (needle !== "") {
-      const found: SidebarRowData[] = [];
+      const machineStart = rows.length;
+      const home = sidebarMachineHome(machine);
       for (const entry of unfiled) {
         const match = find(title(entry), needle);
-        if (match !== undefined) found.push({ kind: "SessionRowData", machine, entry, match });
+        if (match !== undefined) rows.push({ kind: "SessionRowData", machine, entry, match });
       }
       for (const [cwd, entries] of byCwd) {
-        const pathMatch = find(shortPath(cwd, sidebarMachineHome(machine)), needle);
-        const projectMatches = pathMatch !== undefined || find(cwd, needle) !== undefined;
-        const sessions: SidebarRowData[] = [];
+        const path = shortPath(cwd, home);
+        const pathMatch = find(path, needle);
+        const projectMatches = pathMatch !== undefined || (path !== cwd && cwd.toLowerCase().includes(needle));
+        const start = rows.length;
         for (const entry of entries) {
           const match = find(title(entry), needle);
-          if (match !== undefined) sessions.push({ kind: "SessionRowData", machine, entry, match });
-          else if (projectMatches) sessions.push({ kind: "SessionRowData", machine, entry });
+          if (match === undefined && !projectMatches) continue;
+          if (rows.length === start) {
+            rows.push({ kind: "ProjectRowData", machine, cwd, entries, collapsed: false, match: pathMatch });
+          }
+          if (match === undefined) rows.push({ kind: "SessionRowData", machine, entry });
+          else rows.push({ kind: "SessionRowData", machine, entry, match });
         }
-        if (sessions.length === 0) continue;
-        found.push({ kind: "ProjectRowData", machine, cwd, entries, collapsed: false, match: pathMatch }, ...sessions);
       }
-      if (found.length === 0) continue;
-      rows.push({ kind: "MachineRowData", machine, expanded: true }, ...found, { kind: "GapRowData", machineId: id });
+      if (rows.length === machineStart) rows.pop();
+      else rows.push({ kind: "GapRowData", machineId: id });
       continue;
     }
-    rows.push({ kind: "MachineRowData", machine, expanded: machine.expanded });
-    if (!machine.expanded) continue;
     const status = machine.status;
     const listing = machine.listing;
     const notice = (notice: SidebarNotice): SidebarRowData => ({ kind: "NoticeRowData", machine, notice });
@@ -369,7 +385,7 @@ export function sidebarRows(
     if (status.kind === "MachineOnline" && listing.loadedAt !== undefined && machine.entries.length === 0) {
       rows.push({ kind: "EmptyRowData", machine });
     }
-    rows.push(...sessionRows(machine, undefined, unfiled, showAll(id, undefined)));
+    appendSessionRows(rows, machine, undefined, unfiled, showAll(id, undefined));
     let idle = 0;
     for (const [cwd, entries] of byCwd) {
       if (options.idle?.(id, pinnedByCwd.get(cwd)?.concat(entries) ?? entries) === true) {
@@ -378,7 +394,7 @@ export function sidebarRows(
       }
       const isCollapsed = collapsed(id, cwd);
       rows.push({ kind: "ProjectRowData", machine, cwd, entries, collapsed: isCollapsed });
-      if (!isCollapsed) rows.push(...sessionRows(machine, cwd, entries, showAll(id, cwd)));
+      if (!isCollapsed) appendSessionRows(rows, machine, cwd, entries, showAll(id, cwd));
     }
     if (idle > 0) rows.push({ kind: "IdleProjectsRowData", machine, hidden: idle });
     rows.push({ kind: "GapRowData", machineId: id });
@@ -386,27 +402,26 @@ export function sidebarRows(
   return rows;
 }
 
-function pinKey(machineId: string, sessionId: string): string {
-  return `${machineId}\u0000${sessionId}`;
-}
-
 /**
  * The rows of `entries`, the sessions of project `cwd` or, undefined, the machine's sessions without a project folder:
  * every one when `all`, else the first `shortListCount` and every open one, then "Show more".
  */
-function sessionRows(
+function appendSessionRows(
+  rows: SidebarRowData[],
   machine: SidebarMachine,
   cwd: string | undefined,
   entries: readonly SidebarEntry[],
   all: boolean,
-): SidebarRowData[] {
+): void {
   // Sessions open here (the selected one, one waiting for an answer) stay listed past the short list.
-  const shown = all ? entries : entries.filter((entry, index) => index < shortListCount || entry.session !== undefined);
-  const rows: SidebarRowData[] = shown.map((entry) => ({ kind: "SessionRowData", machine, entry }));
-  if (shown.length < entries.length) {
-    rows.push({ kind: "ShowMoreRowData", machine, cwd, hidden: entries.length - shown.length });
+  let hidden = 0;
+  let index = 0;
+  for (const entry of entries) {
+    if (!all && index >= shortListCount && entry.session === undefined) hidden++;
+    else rows.push({ kind: "SessionRowData", machine, entry });
+    index++;
   }
-  return rows;
+  if (hidden > 0) rows.push({ kind: "ShowMoreRowData", machine, cwd, hidden });
 }
 
 /** Where `needle` (lower case) first occurs in `text`, ignoring case; undefined when it does not. */
@@ -514,8 +529,5 @@ const projectMarkOrder: readonly SessionStatus[] = ["needsInput", "working", "ru
 export function sidebarEntryTitle(entry: SidebarEntry): string {
   const { session, summary, pin } = entry;
   if (session !== undefined) return liveSessionName(session.view, summary);
-  if (summary === undefined && pin !== undefined) {
-    return sessionName({ title: pin.title, firstMessage: pin.firstMessage });
-  }
-  return sessionName({ title: summary?.title, firstMessage: summary?.firstMessage });
+  return sessionName(summary ?? pin ?? {});
 }

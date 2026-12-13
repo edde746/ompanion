@@ -222,6 +222,13 @@ describe("sidebarRows", () => {
     expect(project?.kind === "ProjectRowData" ? project.match : undefined).toEqual({ start: 0, end: 4 });
   });
 
+  test("a match only in the full path keeps the project without highlighting the shortened path", () => {
+    const found = rows([laptop], { query: "/HOME/me/li" });
+    expect(describeRows(found)).toEqual(["machine:laptop", `project:${lib}`, "session:Write the docs", "gap"]);
+    const project = found.find((row) => row.kind === "ProjectRowData");
+    expect(project?.kind === "ProjectRowData" ? project.match : undefined).toBeUndefined();
+  });
+
   test("idle projects, collapsed or not, give way to one row after the machine's; a query still finds them", () => {
     const box = machine("box", [
       [app, "Fix the build"],
@@ -315,6 +322,21 @@ describe("sidebarRows", () => {
       true,
       false,
     ]);
+  });
+
+  test("pinning a session leaves a copy with the same id on another machine in its project", () => {
+    const copy = machine("copy", [[app, "Write the docs"]]);
+    const found = rows([copy, laptop], { pins: [pin("laptop", "Write the docs")], query: "docs" });
+    expect(describeRows(found)).toEqual([
+      "pinned",
+      "pinned:Write the docs",
+      "gap",
+      "machine:copy",
+      `project:${app}`,
+      "session:Write the docs",
+      "gap",
+    ]);
+    expect(found.slice(3).map(sidebarRowKey)).toEqual(rows([copy]).map(sidebarRowKey));
   });
 
   test("a query keeps the pinned sessions whose title holds it, and the machines leave them out", () => {
@@ -462,6 +484,17 @@ describe("sidebarRows", () => {
 });
 
 describe("sidebarEntries", () => {
+  test("the first open session wins when a listed path and run disagree or two sessions hold the same file", () => {
+    const file = summary("m", app, "a");
+    const path = openSession({ runId: "by-path", sessionPath: file.path });
+    const run = openSession({ runId: "by-run" });
+    const other = openSession({ runId: "other", sessionPath: file.path });
+    const running = { ...file, runId: run.runId };
+    expect(sidebarEntries([running], [path, run]).map((entry) => entry.session?.runId)).toEqual(["by-run", "by-path"]);
+    expect(sidebarEntries([running], [run, path]).map((entry) => entry.session?.runId)).toEqual(["by-path", "by-run"]);
+    expect(sidebarEntries([file], [path, other]).map((entry) => entry.session?.runId)).toEqual(["other", "by-path"]);
+  });
+
   test("joins open sessions with the files they hold, open ones the listing lacks first", () => {
     const listed = [summary("m", app, "a"), { ...summary("m", app, "b"), runId: "run-b" }, summary("m", lib, "c")];
     const holdsA = openSession({ runId: "run-a", sessionPath: listed[0]?.path });

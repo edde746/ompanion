@@ -3,9 +3,10 @@
 
 export function base64Encode(bytes: Uint8Array): string {
   let binary = "";
-  // String.fromCharCode takes its arguments on the stack; chunks keep large buffers under its limit.
+  // Pass the typed array directly, without spreading it through an iterator. Bound the argument stack.
   for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const chunk = bytes.length <= 0x8000 ? bytes : bytes.subarray(i, i + 0x8000);
+    binary += Reflect.apply(String.fromCharCode, undefined, chunk);
   }
   return btoa(binary);
 }

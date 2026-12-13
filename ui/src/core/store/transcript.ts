@@ -492,10 +492,12 @@ export function rekeyed(item: TranscriptItem, key: string, entryId: string | und
  * typed and the message's `richText` names the model's agent.
  */
 function withModelTags(content: readonly ContentBlock[], richText: unknown): readonly ContentBlock[] {
+  if (richText == null) return content;
   const models = taggedModels(richText);
+  if (models.length === 0) return content;
   const index = content.findIndex((block) => block.kind === "TextBlock");
   const block = content[index];
-  if (models.length === 0 || block?.kind !== "TextBlock") return content;
+  if (block?.kind !== "TextBlock") return content;
   let text = block.text;
   let from = 0;
   for (const model of models) {
