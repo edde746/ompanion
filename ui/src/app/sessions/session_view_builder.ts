@@ -4,6 +4,7 @@ import { type Accessor, createEffect, createMemo, createSignal } from "solid-js"
 import type { LinkState, LiveSession } from "../../core/session/live_session";
 import type { SessionView } from "../../core/store/session_view";
 import type { EventStream } from "../../core/util/stream";
+import { appActive, isDesktop } from "../platform";
 
 /** Counts the events of the stream `streamOf` names for the current session, so a memo can follow them. */
 function ticks<T>(session: Accessor<LiveSession>, streamOf: (session: LiveSession) => EventStream<T>): Accessor<number> {
@@ -15,11 +16,11 @@ function ticks<T>(session: Accessor<LiveSession>, streamOf: (session: LiveSessio
   return tick;
 }
 
-/** Every new view of `session`. */
+/** The chat and composer skip intermediate renders on a hidden phone. The session still reduces every frame. */
 export function sessionView(session: Accessor<LiveSession>): Accessor<SessionView> {
   const tick = ticks(session, (current) => current.views);
   return createMemo(() => {
-    tick();
+    if (isDesktop() || appActive()) tick();
     return session().view;
   });
 }

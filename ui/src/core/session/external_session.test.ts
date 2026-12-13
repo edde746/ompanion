@@ -53,6 +53,24 @@ class CountedFiles extends MemoryFiles {
   }
 }
 
+test("a phone skips file polls in the background and reads missed entries on return", async () => {
+  const files = new MemoryFiles();
+  files.put(sessionPath, line("e1", null, user("hi", 1)));
+  const external = session(new MemoryLink(files));
+  await external.start();
+  try {
+    external.setBackgrounded(true);
+    await files.write(sessionPath, line("e2", "e1", assistant(2, [text("hello")])), { append: true });
+    await external.poll();
+    expect(texts(external.view)).toEqual(["hi"]);
+    const changed = external.views.where((view) => view.transcript.length === 2).first();
+    external.setBackgrounded(false);
+    expect(texts(await changed)).toEqual(["hi", "hello"]);
+  } finally {
+    await external.detach();
+  }
+});
+
 test("a change whose read failed is read on the next look", async () => {
   const files = new MemoryFiles();
   files.put(sessionPath, line("e1", null, user("hi", 1)));

@@ -243,6 +243,7 @@ export class RunSession implements LiveSession {
   /** The `meta.json` update in flight. */
   private recording: Promise<void> | undefined;
 
+  private backgrounded = false;
   private wake: Deferred<void> | undefined;
   private readonly loadEarlierPage = () => this.loadEarlierEntries();
 
@@ -350,6 +351,14 @@ export class RunSession implements LiveSession {
 
   reconnectNow(): void {
     this.wake?.resolve();
+  }
+
+  /** A phone's link check and the old channel's end may arrive in either order. Only that channel skips backoff. */
+  setBackgrounded(backgrounded: boolean, linkLost = false): void {
+    if (this.backgrounded === backgrounded) return;
+    this.backgrounded = backgrounded;
+    if (linkLost && this.attached) this.attached.retryImmediately = true;
+    this.reconnectNow();
   }
 
   async detach(): Promise<void> {
@@ -865,16 +874,15 @@ export class RunSession implements LiveSession {
       return;
     }
     const gap = error instanceof RpcClosedException && error.cause instanceof RunLogGap;
-    void this.reconnect(cause, { reseed: gap });
+    void this.reconnect(cause, { reseed: gap, immediate: gap || attachment.retryImmediately });
   }
 
-  private async reconnect(cause: unknown, options: { reseed: boolean }): Promise<void> {
+  private async reconnect(cause: unknown, options: { reseed: boolean; immediate: boolean }): Promise<void> {
     let attempt = 1;
     let lastCause = cause;
     const mode: Mode = !this.access.persistent ? "fresh" : options.reseed ? "reseed" : "resume";
     while (!this.closed) {
-      // A rotation gap is no link problem: read the new generation at once.
-      const delayMs = options.reseed && attempt === 1 ? 0 : this.backoff(attempt);
+      const delayMs = this.backgrounded || (options.immediate && attempt === 1) ? 0 : this.backoff(attempt);
       this.setLinkState({ kind: "LinkReconnecting", attempt, nextTryAt: Date.now() + delayMs, cause: lastCause });
       await this.sleep(delayMs);
       if (this.closed) return;
@@ -906,13 +914,16 @@ export class RunSession implements LiveSession {
   }
 
   private async sleep(ms: number): Promise<void> {
-    if (ms <= 0) return;
-    const wake = deferred<void>();
-    this.wake = wake;
-    const timer = setTimeout(() => wake.resolve(), ms);
-    await wake.promise;
-    clearTimeout(timer);
-    if (this.wake === wake) this.wake = undefined;
+    // A background transition cancels an existing timer. Park without a timer until resume or detach.
+    while (!this.closed && (this.backgrounded || ms > 0)) {
+      const wake = deferred<void>();
+      this.wake = wake;
+      const timer = this.backgrounded ? undefined : setTimeout(() => wake.resolve(), ms);
+      await wake.promise;
+      clearTimeout(timer);
+      this.wake = undefined;
+      ms = 0;
+    }
   }
 
   private finish(state: LinkClosed): void {
@@ -1032,6 +1043,7 @@ class Attachment {
   frames: Subscription | undefined;
   inbox: Subscription | undefined;
   sawReady = false;
+  retryImmediately = false;
 
   /** Why the channel broke, when the inbox side noticed first. */
   failure: unknown;

@@ -168,11 +168,11 @@ export class BridgeLink implements HostLink {
    * for the core's quiet time is closed as dead, and this link ends ([done]) then, not only once its keepalives ran
    * out. This computer always answers.
    */
-  async check(): Promise<boolean> {
+  async check(quietSec?: number): Promise<boolean> {
     if (this.machine === "local") return true;
     if (this.closed) return false;
     try {
-      return boolean(asObject(await call("ssh.check", { machine: this.machine }), "ssh.check"), "alive");
+      return boolean(asObject(await call("ssh.check", { machine: this.machine, quietSec }), "ssh.check"), "alive");
     } catch (error) {
       // Closed meanwhile: `ssh.closed` ends the link.
       if (error instanceof BridgeError && error.code === "closed") return false;

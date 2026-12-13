@@ -90,6 +90,8 @@ export class ExternalSession implements LiveSession {
 
   private failures = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private started = false;
+  private backgrounded = false;
   private polling = false;
   private loadingEarlier = false;
   private closed = false;
@@ -175,13 +177,27 @@ export class ExternalSession implements LiveSession {
       this.finish({ kind: "LinkClosed", cause: error });
       throw error;
     }
-    this.timer = setInterval(() => void this.poll(), this.pollIntervalMs);
+    this.started = true;
+    if (!this.backgrounded) this.timer = setInterval(() => void this.poll(), this.pollIntervalMs);
+  }
+
+  /** Don't poll a hidden phone's files. Catch up on return rather than waiting a full interval. */
+  setBackgrounded(backgrounded: boolean): void {
+    if (this.closed || this.backgrounded === backgrounded) return;
+    this.backgrounded = backgrounded;
+    if (backgrounded) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    } else if (this.started) {
+      this.timer = setInterval(() => void this.poll(), this.pollIntervalMs);
+      void this.poll();
+    }
   }
 
   /** One look at the file and the machine: what the file appended, its title, and who writes it. */
   async poll(): Promise<void> {
     const files = this.files;
-    if (this.closed || this.polling || files === undefined) return;
+    if (this.closed || this.backgrounded || this.polling || files === undefined) return;
     this.polling = true;
     try {
       const stat = await files.stat(this.sessionPath);

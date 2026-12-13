@@ -174,6 +174,10 @@ export class MachineRuntime {
   private currentStatus: MachineStatus = machineOffline;
   private connection: Connection | undefined;
   private connecting: Promise<Connection> | undefined;
+  /** The link already exists while the probe and companion upload are in flight. */
+  private probing: BridgeLink | undefined;
+  private backgrounded = false;
+  private checking: { link: BridgeLink; result: Promise<boolean> } | undefined;
   private reprobing: Promise<Connection> | undefined;
 
   /** Open sessions by run id, including ones still attaching. */
@@ -350,6 +354,7 @@ export class MachineRuntime {
             if (this.external.get(sessionPath) === external) this.external.delete(sessionPath);
           };
           this.external.set(sessionPath, external);
+          if (this.backgrounded) external.setBackgrounded(true);
           await external.start();
           return external;
         }
@@ -430,15 +435,45 @@ export class MachineRuntime {
     return forward;
   }
 
+  /** Phones only: keep live channels, but don't spend retries or poll a writer while the app is hidden. */
+  background(): void {
+    this.backgrounded = true;
+    for (const session of this.sessions) session.setBackgrounded(true);
+    this.controlSession?.setBackgrounded(true);
+    for (const reader of this.external.values()) reader.setBackgrounded(true);
+  }
+
   /**
-   * After the app was away (in the background, the computer asleep): sessions waiting to reconnect try again now, and
-   * the link is checked ([BridgeLink.check]), so one that died meanwhile ends now and its sessions reconnect, instead
-   * of showing what they had until its keepalives run out.
+   * A phone's first retry waits for the check, not a backoff or a call on the dead link. Any incoming data
+   * restarts the two seconds of silence. Desktop focus changes don't suspend retries or shorten the default.
    */
   async checkLink(): Promise<void> {
-    for (const session of this.sessions) session.reconnectNow();
-    this.controlSession?.reconnectNow();
-    await this.connection?.link.check();
+    const link = this.connection?.link ?? this.probing;
+    if (!this.backgrounded) {
+      for (const session of this.sessions) session.reconnectNow();
+      this.controlSession?.reconnectNow();
+      await link?.check();
+      return;
+    }
+    this.backgrounded = false;
+    if (this.checking?.link !== link) this.checking = link && { link, result: link.check(2) };
+    const check = this.checking;
+    let lost = !link;
+    try {
+      if (check) {
+        lost = !(await check.result);
+        if (lost) this.dropped(check.link);
+      }
+    } finally {
+      if (this.checking === check) {
+        this.checking = undefined;
+        if (!this.backgrounded && !this.disposed) {
+          for (const session of this.sessions) session.setBackgrounded(false, lost);
+          this.controlSession?.setBackgrounded(false, lost);
+          for (const reader of this.external.values()) reader.setBackgrounded(false);
+        }
+      }
+    }
   }
 
   /**
@@ -500,6 +535,7 @@ export class MachineRuntime {
       throw error;
     }
     try {
+      this.probing = link;
       const connection = await this.probeLink(link);
       if (this.disposed) throw new Error("the machine runtime was disposed");
       this.connection = connection;
@@ -514,6 +550,8 @@ export class MachineRuntime {
       void link.close();
       if (!this.disposed) this.setStatus({ kind: "MachineFailed", cause: error });
       throw error;
+    } finally {
+      this.probing = undefined;
     }
   }
 
@@ -593,6 +631,7 @@ export class MachineRuntime {
       this.opens.delete(run.id);
     };
     this.sessions.add(session);
+    if (this.backgrounded) session.setBackgrounded(true);
     await session.start();
     return session;
   }
@@ -626,6 +665,7 @@ export class MachineRuntime {
       await session.detach();
       throw new Error("the machine runtime was disposed");
     }
+    if (this.backgrounded) session.setBackgrounded(true);
     this.controlSession = session;
     this.controlAccess = access;
     return session;

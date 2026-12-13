@@ -100,6 +100,39 @@ test("a local forward reaches a port on the target's loopback", async () => {
   expect(refused).toBe(true);
 });
 
+test("phone resume keeps a healthy link and replaces a silent one without losing the run", async () => {
+  const machine = runtime("phone");
+  const session = await machine.open({ kind: "NewSession", cwd: project, model: "fake/fake-1" });
+  const original = machine.link;
+  machine.background();
+  const firstWake = machine.checkLink();
+  machine.background();
+  await Promise.all([firstWake, machine.checkLink()]);
+  expect(machine.link).toBe(original);
+  expect(session.linkState.kind).toBe("LinkLive");
+
+  machine.background();
+  const thaw = await sshd.freezeConnections();
+  try {
+    const lost = session.linkStates.where((state) => state.kind === "LinkReconnecting").first();
+    const start = performance.now();
+    await withTimeout(machine.checkLink(), 4500);
+    const checked = performance.now();
+    await withTimeout(lost, 5000);
+    await linkWhere(session, (state) => state.kind === "LinkLive");
+    const elapsed = Math.round(performance.now() - start);
+    console.log(`phone resume: silent link detected in ${Math.round(checked - start)} ms, live in ${elapsed} ms`);
+    expect(machine.link).not.toBe(original);
+    await fake.enqueue([{ steps: [{ text: "Still here." }] }]);
+    await session.rpc.prompt("Are you there?");
+    const done = await viewWhere(session, (view) => idle(view) && answers(view).length > 0);
+    expect(answers(done)).toEqual(["Still here."]);
+    expect((await machine.listRuns()).filter(detachedRunLive).map((run) => run.id)).toContain(session.runId);
+  } finally {
+    thaw();
+  }
+}, 60_000);
+
 test("a dropped SSH link mid-turn reconnects, and the turn that went on meanwhile arrives complete", async () => {
   const lines = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long answer.\n`);
   await fake.enqueue([{ steps: lines.flatMap((line) => [{ text: line }, { delayMs: 400 }]) }]);

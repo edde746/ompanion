@@ -253,6 +253,32 @@ export const screens: Screen[] = [
       await answered(context.page, answerEnd);
     },
   },
+  {
+    name: "resume",
+    omp: true,
+    fresh: true,
+    reach: async (context) => {
+      const { page, size, provider } = context;
+      if (!provider) throw new Error("no fake provider: run with --omp");
+      const prompt = "Check on the upload.";
+      const reply = "The upload finished while you were away.";
+      await turns(context, [title("Upload status"), { match: prompt, wait: true }]);
+      await openSession(page, "~/demo-project");
+      await sendPrompt(page, prompt);
+      const working = page.locator(".chat-header-run");
+      await working.waitFor({ timeout });
+      await context.call("shell.devEmit", { event: "shell.appState", params: { active: false } });
+      await provider.enqueue({ match: prompt, steps: [{ text: reply }] });
+      // The header follows the run independently of the transcript, even when the latter isn't painting.
+      await working.waitFor({ state: "hidden", timeout });
+      const row = page.locator(".transcript-row").getByText(reply);
+      if (size === "phone" && (await row.isVisible())) throw new Error("the hidden phone rendered the reply");
+      if (size === "desktop") await answered(page, reply);
+      await context.call("shell.devEmit", { event: "shell.appState", params: { active: true } });
+      await answered(page, reply);
+      if ((await row.count()) !== 1) throw new Error("the reply appeared twice on resume");
+    },
+  },
   { name: "approval", omp: true, reach: pendingApproval },
   {
     name: "approved",

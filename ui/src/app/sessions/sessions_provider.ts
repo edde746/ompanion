@@ -91,6 +91,7 @@ export class SessionsProvider {
   /** By `machineId:port`; set while the forward opens, so a second login on the port shares it. */
   private readonly oauthForwards = new Map<string, Promise<LocalForward>>();
   private activeSession: LiveSession | undefined;
+  private backgrounded = false;
   private disposed = false;
 
   /** `deviceId` is read when a runtime is created: boot sets `Prefs.deviceId` before the machines load. */
@@ -134,6 +135,7 @@ export class SessionsProvider {
       companionBytes: this.companionBytes,
       searchSystemPaths: this.connector.searchSystemPaths(record),
     });
+    if (this.backgrounded) runtime.background();
     this.runtimes.set(machine.id, runtime);
     return runtime;
   }
@@ -372,11 +374,18 @@ export class SessionsProvider {
     }
   }
 
+  /** A phone left the foreground. Live runs stay attached, but don't poll files or retry dead links until wake. */
+  background(): void {
+    this.backgrounded = true;
+    for (const runtime of this.runtimes.values()) runtime.background();
+  }
+
   /**
    * The app is in front again: each machine checks its link ({@link MachineRuntime.checkLink}), so a link that died
    * while the app was away (a phone's sockets reclaimed, another network) reconnects now.
    */
   checkLinks(): void {
+    this.backgrounded = false;
     for (const [id, runtime] of this.runtimes) {
       runtime.checkLink().catch((error: unknown) => appLogger.w(`checking the link of machine ${id} failed`, { error }));
     }

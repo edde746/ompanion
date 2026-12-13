@@ -387,6 +387,42 @@ test("after link loss the session resumes where it stopped and applies what it m
   await live.detach();
 });
 
+test("a hidden phone parks a lost session, then replays missed work once on return", async () => {
+  const live = session({ recordedPath: run.sessionFile });
+  await live.start();
+  live.setBackgrounded(true);
+  run.dropChannels();
+  await until(() => live.linkState.kind === "LinkReconnecting");
+  run.emit(messageEnd(user("while away", 1), "m1"));
+  await pumpEventQueue();
+  expect(access.attaches).toHaveLength(1);
+  live.setBackgrounded(false, true);
+  await until(() => live.linkState.kind === "LinkLive" && live.view.transcript.length === 1);
+  expect(texts(live.view)).toEqual(["user: while away"]);
+  expect(access.attaches).toHaveLength(2);
+  await live.detach();
+});
+
+test("a failed wake check before channel exit skips only the lost attachment's first delay", async () => {
+  const live = session({ backoff: () => 60_000 });
+  await live.start();
+  live.setBackgrounded(true);
+  live.setBackgrounded(false, true);
+  run.dropChannels();
+  await until(() => access.attaches.length === 2 && live.linkState.kind === "LinkLive");
+  run.dropChannels();
+  await until(() => live.linkState.kind === "LinkReconnecting");
+  expect(reconnecting(states).at(-1)!.nextTryAt - Date.now()).toBeGreaterThan(50_000);
+  live.setBackgrounded(true);
+  await pumpEventQueue();
+  expect(access.attaches).toHaveLength(2);
+  await live.detach();
+  live.setBackgrounded(false, true);
+  await pumpEventQueue();
+  expect(live.linkState.kind).toBe("LinkClosed");
+  expect(access.attaches).toHaveLength(2);
+});
+
 test("reconnect attempts back off, and reconnectNow skips the wait", async () => {
   const live = session({ recordedPath: run.sessionFile, backoff: oneQuickRetry });
   await live.start();

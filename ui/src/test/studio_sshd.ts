@@ -88,20 +88,33 @@ export class StudioSshd {
     await fs.symlink(ompBinary, `${this.home}/.local/bin/omp`);
   }
 
-  /**
-   * Drops every connection through the bastion, as a lost network does. Each connection is a privilege-separation
-   * monitor under the listener and the process that serves it under the monitor; killing only the monitor leaves the
-   * connection served (macOS OpenSSH's `sshd-session`), so both go.
-   */
-  async dropConnections(): Promise<void> {
+  /** Both the privilege-separation monitors and their network children (`sshd-session` on macOS). */
+  private async connections(): Promise<string[]> {
     const master = (await fs.readFile(`${this.dir}/bastion/sshd.pid`, "utf8")).trim();
     const children = (parent: string) =>
       Bun.spawnSync(["pgrep", "-P", parent]).stdout.toString().split("\n").filter((pid) => pid !== "");
     const monitors = children(master);
     const connections = [...monitors, ...monitors.flatMap(children)];
     if (connections.length === 0) throw new Error(`the bastion ${master} has no connection to drop`);
+    return connections;
+  }
+
+  /** Drops every current connection through the bastion, as a lost network does. */
+  async dropConnections(): Promise<void> {
+    const connections = await this.connections();
     const kill = Bun.spawnSync(["kill", "-KILL", ...connections]);
     if (kill.exitCode !== 0) throw new Error(`kill ${connections.join(" ")} failed: ${kill.stderr.toString()}`);
+  }
+
+  /** Simulates a silent connection. Only the original peers freeze; a reconnect can still reach the listener. */
+  async freezeConnections(): Promise<() => void> {
+    const connections = await this.connections();
+    const signal = (name: string) => {
+      const result = Bun.spawnSync(["kill", name, ...connections]);
+      if (result.exitCode !== 0) throw new Error(`kill ${name} failed: ${result.stderr.toString()}`);
+    };
+    signal("-STOP");
+    return () => signal("-CONT");
   }
 
   /**
