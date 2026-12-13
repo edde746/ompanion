@@ -174,12 +174,85 @@ async function pinning({ page }: { page: Page }): Promise<void> {
   await momentum(24, 25);
   await page.waitForTimeout(600);
   await expect("momentum away from the bottom", (gap) => gap >= 350);
-  await page.evaluate(() => document.querySelector<HTMLElement>(".transcript-jump-button")!.click());
-  await page.waitForTimeout(800);
-  await expect("Jump to latest again", atBottom);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>(".transcript-scroll")!;
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+    scroller.scrollTop -= 40;
+    document.querySelector<HTMLElement>(".transcript-jump-button")!.click();
+  });
+  await page.waitForTimeout(1000);
+  await expect("short smooth jump during a wheel scroll", atBottom);
   await momentum(2, 10);
   await page.waitForTimeout(800);
   await expect("momentum dying at the bottom", atBottom);
+}
+
+/** Opening the last turn at the bottom, then its tool, must not scroll the controls out from under the pointer. */
+async function disclosures({ page }: { page: Page }): Promise<void> {
+  const turn = page.locator(".message-rows-turn").last();
+  await turn.waitFor();
+  await page.waitForFunction(() => {
+    const box = document.querySelector<HTMLElement>(".transcript-scroll")!;
+    return box.scrollTop > 0 && box.scrollHeight - box.clientHeight - box.scrollTop <= 1;
+  });
+  const toggle = async (control: typeof turn, open: boolean) => {
+    const before = await control.evaluate((node) => node.getBoundingClientRect().top);
+    await control.click();
+    await page.waitForTimeout(300);
+    const after = await control.evaluate((node) => node.getBoundingClientRect().top);
+    if ((await control.getAttribute("aria-expanded")) !== String(open)) throw new Error("disclosure did not toggle");
+    if (Math.abs(after - before) > 1) throw new Error(`disclosure moved by ${after - before} px`);
+    console.log(`transcript: ${open ? "opened" : "closed"} disclosure moved by ${after - before} px`);
+  };
+  await toggle(turn, true);
+  await toggle(turn, false);
+  await toggle(turn, true);
+  // Bash starts open, below the fold on a phone. Jump down before closing it and testing it at the bottom.
+  await page.locator(".transcript-jump-button").click();
+  const tool = page.locator(".tool-card-line[aria-expanded]").last();
+  await tool.click();
+  await page.waitForTimeout(300);
+  await toggle(tool, true);
+  await toggle(tool, false);
+}
+
+/** Widening a long reply shrinks both the visible rows and the spacer above them. Keep the same paragraph. */
+async function reflow({ page }: { page: Page }): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 340, height: size.height });
+  await page.waitForSelector(".markdown-block p");
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>(".transcript-scroll")!;
+    box.dispatchEvent(new WheelEvent("wheel", { deltaY: -2200 }));
+    box.scrollTop -= 2200;
+  });
+  await page.waitForTimeout(400);
+  const block = await page.evaluateHandle(() => {
+    const box = document.querySelector<HTMLElement>(".transcript-scroll")!;
+    const edge = box.getBoundingClientRect().top;
+    const block = [...box.querySelectorAll(".markdown-block")].find((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.top >= edge && rect.bottom < edge + box.clientHeight && rect.height > 24;
+    });
+    if (!block) throw new Error("no markdown block on screen");
+    const distance = block.getBoundingClientRect().top - edge + 4;
+    box.dispatchEvent(new WheelEvent("wheel", { deltaY: distance }));
+    box.scrollTop += distance;
+    return block;
+  });
+  await page.waitForTimeout(300);
+  const top = () => block.evaluate((node) => {
+    if (!node.isConnected) throw new Error("lost the paragraph while resizing");
+    return node.getBoundingClientRect().top;
+  });
+  const before = await top();
+  await page.setViewportSize(size);
+  await page.waitForTimeout(300);
+  const moved = (await top()) - before;
+  if (Math.abs(moved) > 1) throw new Error(`paragraph moved by ${moved} px on resize`);
+  console.log(`transcript: paragraph moved by ${moved} px on resize`);
 }
 
 export const screens: Screen[] = [
@@ -202,4 +275,6 @@ export const screens: Screen[] = [
   { name: "stream", query: gallery("fixture=stream"), reach: (context) => measured(context, "stream:", 20_000) },
   { name: "history", query: gallery("fixture=history"), reach: (context) => measured(context, "history:", 10_000) },
   { name: "pinning", query: gallery("fixture=answer"), reach: pinning },
+  { name: "disclosures", query: gallery("fixture=long"), reach: disclosures },
+  { name: "reflow", query: gallery("fixture=answer"), reach: reflow },
 ];

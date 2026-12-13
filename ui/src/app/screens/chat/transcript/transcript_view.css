@@ -45,9 +45,14 @@
   padding-bottom: 16px;
 }
 
+.transcript-load-earlier:empty { display: none; }
+
 .transcript-load-earlier {
   display: flex;
   justify-content: center;
+  align-items: center;
+  /* The spinner takes the button's place without moving the first row. */
+  min-height: calc(8px + var(--control));
   padding-top: 8px;
   user-select: none;
   -webkit-user-select: none;

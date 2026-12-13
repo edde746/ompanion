@@ -92,7 +92,7 @@ function gapAbove(row: TranscriptRow): number {
 /**
  * The component for one transcript row. `result` is the tool result of a ToolRow; `thoughtMs` is the measured
  * duration of a finished ThinkingRow that streamed while this transcript was open; `mentions` are the files omp read
- * for a user message's mentions; `onToggle` opens or closes the turn of a TurnSummaryRow and gets the row's element.
+ * for a user message's mentions; `onToggle` opens or closes the turn of a TurnSummaryRow.
  */
 export function TranscriptRowView(props: {
   row: TranscriptRow;
@@ -100,12 +100,11 @@ export function TranscriptRowView(props: {
   subagents: readonly Subagent[];
   thoughtMs?: number;
   mentions?: FileMentionItem;
-  onToggle?: (row: HTMLElement) => void;
+  onToggle: (row: TurnSummaryRow) => void;
 }) {
-  let element!: HTMLDivElement;
   return (
     // Full column width: rows lay themselves out left to right (user messages align themselves right).
-    <div class="message-rows-row" style={{ "padding-top": `${gapAbove(props.row)}px` }} ref={element}>
+    <div class="message-rows-row" style={{ "padding-top": `${gapAbove(props.row)}px` }}>
       <Switch>
         <Match when={props.row.kind === "ItemRow" ? props.row : undefined}>
           {(row) => <ItemView item={row().item} mentions={props.mentions} />}
@@ -137,7 +136,7 @@ export function TranscriptRowView(props: {
           {(awaiting) => <AwaitingReply row={awaiting()} />}
         </Match>
         <Match when={props.row.kind === "TurnSummaryRow" ? props.row : undefined}>
-          {(summary) => <TurnSummary row={summary()} onToggle={() => props.onToggle?.(element)} />}
+          {(summary) => <TurnSummary row={summary()} onToggle={() => props.onToggle(summary())} />}
         </Match>
       </Switch>
     </div>

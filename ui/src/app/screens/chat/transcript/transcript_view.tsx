@@ -126,6 +126,15 @@ interface Entry {
   readonly mentions: FileMentionItem | undefined;
 }
 
+/** Content coordinates survive a scroll; the saved scroll offset survives a layout that clamps it. */
+interface Anchor {
+  readonly key: string;
+  readonly top: number;
+  readonly scroll: number;
+  /** A settled paragraph can stay on screen even when the rest of its row reflows. */
+  readonly block?: { element: Element; top: number };
+}
+
 /** The rows of one update, and what the update asks of the scroll position. */
 interface Update {
   readonly rows: readonly TranscriptRow[];
@@ -143,7 +152,7 @@ interface Update {
  * A transcript shorter than the pane starts at its top edge and does not scroll. A taller one stays at its bottom
  * while the reader is there (within `pinDistance`), from the update it overflows in. Anywhere else the row at the top
  * edge stays where it is: loading earlier history above it, a row above it growing or shrinking, and a reply
- * streaming below it move nothing on screen. Toggling a turn keeps its summary row where it is.
+ * streaming below it move nothing on screen. Opening a disclosure keeps its row where it is.
  *
  * Rows are windowed: only the rows within `overscan` of the viewport are in the DOM, between two spacers whose heights
  * are the other rows' extents (`RowExtents`: the height a row had when it was last built, else an estimate). A row
@@ -266,8 +275,8 @@ export function TranscriptView(props: TranscriptViewProps) {
     const { first, last, key } = range();
     let shift = 0;
     if (key !== undefined && rows[first]?.key !== key) {
-      const index = rows.findIndex((row) => row.key === key);
-      if (index >= 0) shift = index - first;
+      const index = model().positionOf(key);
+      if (index !== undefined) shift = index - first;
     }
     return {
       first: Math.min(rows.length, Math.max(0, first + shift)),
@@ -297,6 +306,7 @@ export function TranscriptView(props: TranscriptViewProps) {
   let scroller: HTMLDivElement | undefined;
   let column: HTMLDivElement | undefined;
   let content: HTMLDivElement | undefined;
+  let earlier: HTMLDivElement | undefined;
   const built = new Map<string, HTMLElement>();
   const heights = new Map<string, number>();
 
@@ -317,8 +327,7 @@ export function TranscriptView(props: TranscriptViewProps) {
   let stopDue = 0;
   /** jumpToLatest's smooth scroll is under way: its scroll events are not to be corrected. */
   let jumping: number | undefined;
-  /** The row at the top edge, and its top in the column's coordinates (offsetTop) when it was taken. */
-  let anchor: { key: string; top: number } | undefined;
+  let anchor: Anchor | undefined;
   /**
    * How much higher the top spacer is than the extents of the rows above the built ones: the moves it took up while
    * the reader scrolled. Rows from the first built one on lay out `slack` lower than their offsets.
@@ -334,7 +343,19 @@ export function TranscriptView(props: TranscriptViewProps) {
   let putOff = false;
 
   const reading = () => touching || pressing || stopTimer !== undefined;
+  function interruptJump() {
+    if (jumping === undefined) return;
+    clearTimeout(jumping);
+    jumping = undefined;
+    // Abort the browser's animation too, before it can move the reader back down.
+    if (scroller) {
+      scroller.scrollTo({ top: scroller.scrollTop });
+      pinned = scroller.scrollTop >= maxScroll(scroller) - pinDistance;
+    }
+  }
+
   const readerScrolls = () => {
+    interruptJump();
     stopDue = performance.now() + readerWindowMs;
     putOff = false;
     clearTimeout(stopTimer);
@@ -359,8 +380,10 @@ export function TranscriptView(props: TranscriptViewProps) {
     if (!putOff && performance.now() - stopDue > lateCheckMs) {
       readerScrolls();
       putOff = true;
-    } else if (slack !== 0 || pinned) {
-      settle();
+    } else {
+      // Closing a disclosure can bring the bottom back to us without firing a scroll event.
+      if (scroller && scroller.scrollTop >= maxScroll(scroller) - 1) pinned = true;
+      if (slack !== 0 || pinned) settle();
     }
   }
 
@@ -372,21 +395,36 @@ export function TranscriptView(props: TranscriptViewProps) {
   const maxScroll = (element: HTMLElement) => element.scrollHeight - element.clientHeight;
 
   /**
-   * The first built row that starts on screen, at or below the top edge, else the row across it. A row the top edge
-   * cuts then lies above the anchor, so its growing or shrinking above the edge (an image or math loading, an estimate
-   * replaced by the height it lays out at) moves nothing on screen.
+   * Prefer a row starting on screen, so an image loading above it moves nothing. Inside a reply, follow the
+   * markdown block at the edge instead: following the next row would scroll along with text appended below it.
+   * Keep fractional coordinates: rounding each newly built row's correction accumulates drift during a fling.
    */
   function captureAnchor(element: HTMLElement) {
-    const top = element.scrollTop;
-    const bottom = top + element.clientHeight;
     anchor = undefined;
-    for (const entry of entries()) {
-      const row = built.get(entry.row.key);
-      if (!row || row.offsetTop + row.offsetHeight <= top) continue;
-      // The row across the top edge fills the screen.
-      if (anchor !== undefined && row.offsetTop >= bottom) return;
-      anchor = { key: entry.row.key, top: row.offsetTop };
-      if (row.offsetTop >= top) return;
+    if (!content || (pinned && !reading() && jumping === undefined)) return;
+    const origin = content.getBoundingClientRect().top;
+    const scroll = element.scrollTop;
+    const edge = origin + scroll;
+    const bottom = edge + element.clientHeight;
+    for (const { row } of entries()) {
+      const slot = built.get(row.key);
+      if (!slot) continue;
+      const rect = slot.getBoundingClientRect();
+      if (rect.bottom <= edge) continue;
+      if (rect.top >= bottom) return;
+      anchor = { key: row.key, top: rect.top - origin, scroll };
+      if (rect.top >= edge) return;
+      if (row.kind !== "AssistantTextRow") continue;
+      const markdown = slot.querySelector(".message-rows-row > .markdown");
+      if (markdown) {
+        for (const block of markdown.children) {
+          const bounds = block.getBoundingClientRect();
+          if (bounds.bottom <= edge) continue;
+          anchor = { ...anchor, block: { element: block, top: bounds.top - origin } };
+          break;
+        }
+      }
+      return;
     }
   }
 
@@ -396,11 +434,20 @@ export function TranscriptView(props: TranscriptViewProps) {
     const count = all.length - 1;
     const columnTop = (column?.offsetTop ?? 0) + slack;
     const top = element.scrollTop - columnTop - overscan;
-    const bottom = element.scrollTop + element.clientHeight - columnTop + overscan;
+    const bottom = top + element.clientHeight + 2 * overscan;
+    const current = span();
+    // Refill in small batches rather than mounting and dropping rows on consecutive frames at a boundary.
+    const buffer = overscan / 4;
+    if (
+      current.first < current.last &&
+      (current.first === 0 || all[current.first]! <= top + buffer) &&
+      (current.last === count || all[current.last]! >= bottom - buffer) &&
+      all[current.first + 1]! >= top - buffer &&
+      all[current.last - 1]! <= bottom + buffer
+    ) return false;
     // first: the first row whose bottom is below `top`; last: the first row whose top is at or below `bottom`.
     const first = Math.min(count, Math.max(0, lowerBound(all, top, 1) - 1));
     const last = Math.max(first, Math.min(count, lowerBound(all, bottom, 0)));
-    const current = span();
     if (current.first === first && current.last === last) return false;
     setRange({ first, last, key: update().rows[first]?.key });
     return true;
@@ -426,7 +473,7 @@ export function TranscriptView(props: TranscriptViewProps) {
    * the top, which it holds only while that is out of sight above the viewport.
    */
   function keepable(value: number, element: HTMLElement): number {
-    if (!reading()) return 0;
+    if (!reading() && jumping === undefined) return 0;
     if (value <= 0 || span().first > 0) return value;
     return element.scrollTop >= (column?.offsetTop ?? 0) + value ? value : 0;
   }
@@ -440,42 +487,39 @@ export function TranscriptView(props: TranscriptViewProps) {
    */
   function settle() {
     const element = scroller;
-    if (!element) return;
+    if (!element || !content) return;
+    const follow = pinned && !reading() && jumping === undefined;
+    // During a gesture keep any motion since the last scroll event. Otherwise restore from the saved position,
+    // not the browser's offset after it clamped to a shorter intermediate layout (including removing slack).
+    const scroll = reading() || !anchor ? element.scrollTop : anchor.scroll;
+    const initialSlack = slack;
     for (let pass = 0; pass < 4; pass++) {
       flush();
       if (measureBuilt()) flush();
-      const kept = keepable(slack, element);
+      const row = anchor && built.get(anchor.key);
+      let shift = slack - initialSlack;
+      if (anchor && row) {
+        const block = anchor.block;
+        const origin = content.getBoundingClientRect().top;
+        shift = block?.element.isConnected
+          ? block.element.getBoundingClientRect().top - origin - block.top
+          : row.getBoundingClientRect().top - origin - anchor.top;
+      }
+      const kept = keepable(slack - shift, element);
       if (kept !== slack) {
+        shift += kept - slack;
         setSlack(kept);
         flush();
       }
-      if (pinned && !reading()) {
-        if (slack !== 0) {
-          setSlack(0);
-          flush();
-        }
-        const target = maxScroll(element);
-        // An unchanged offset is not written again: on iOS any write stops a momentum scroll.
-        if (Math.abs(target - element.scrollTop) >= 1) element.scrollTop = target;
-      } else if (anchor) {
-        const row = built.get(anchor.key);
-        if (row) {
-          let shift = row.offsetTop - anchor.top;
-          const next = Math.abs(shift) >= 1 ? keepable(slack - shift, element) : slack;
-          if (next !== slack) {
-            setSlack(next);
-            flush();
-            shift = row.offsetTop - anchor.top;
-          }
-          // Relative to the offset now, so a scroll since the anchor was taken stays.
-          if (Math.abs(shift) >= 1) element.scrollTop += shift;
-          anchor.top = row.offsetTop;
-        }
+      const target = follow ? maxScroll(element) : scroll + shift;
+      // Even an unchanged write can stop momentum or abort a native smooth scroll.
+      if (jumping === undefined && (!reading() || Math.abs(shift) >= 1) && Math.abs(target - element.scrollTop) >= 1) {
+        element.scrollTop = target;
       }
       if (!updateRange(element)) break;
     }
     captureAnchor(element);
-    setAtBottom(element.scrollTop >= maxScroll(element) - pinDistance);
+    setAtBottom(jumping !== undefined || element.scrollTop >= maxScroll(element) - pinDistance);
     if (element.scrollTop - slack < loadEarlierDistance) loadEarlier(false);
   }
 
@@ -489,13 +533,18 @@ export function TranscriptView(props: TranscriptViewProps) {
     const element = scroller;
     if (!element) return;
     const bottom = element.scrollTop >= maxScroll(element) - pinDistance;
-    if (reading()) {
+    if (jumping !== undefined) {
+      finishAfterScroll();
+    } else if (reading()) {
       readerScrolls();
       pinned = bottom;
-    } else if (bottom) {
-      pinned = true;
-    } else if (pinned && jumping === undefined) {
+    } else if (pinned && !bottom) {
       settle();
+      return;
+    } else if (!pinned && bottom) {
+      // A reflow can clamp the offset before ResizeObserver delivers the new row heights.
+      settle();
+      pinned = element.scrollTop >= maxScroll(element) - pinDistance;
       return;
     }
     setAtBottom(pinned || bottom);
@@ -506,6 +555,7 @@ export function TranscriptView(props: TranscriptViewProps) {
   }
 
   function touchStarted() {
+    interruptJump();
     // A finger landing stops any momentum, so a written offset interrupts nothing: the offset takes the slack over,
     // and rows a fling lifted out of reach above the top come back for this drag.
     if (slack !== 0) {
@@ -543,38 +593,45 @@ export function TranscriptView(props: TranscriptViewProps) {
     void load().finally(() => setLoadingEarlier(false));
   }
 
+  /** Native smooth scrolling has no fixed duration. Catch up with new output once its events go quiet. */
+  function finishAfterScroll() {
+    clearTimeout(jumping);
+    jumping = window.setTimeout(() => {
+      jumping = undefined;
+      settle();
+    }, readerWindowMs);
+  }
+
   function jumpToLatest() {
     const element = scroller;
     if (!element) return;
+    interruptJump();
+    readerDone();
     pinned = true;
-    const distance = maxScroll(element) - element.scrollTop;
-    // A long way up, the smooth scroll would build every row on its way: jump. The jump is asked for (a send, a tree
-    // navigation, the button), so it overrides the reader's scroll still under way, as a finger landing does in
-    // touchStarted; settle would otherwise keep their place and the next scroll event unpin again.
-    if (distance > element.clientHeight * 2) {
-      readerDone();
+    anchor = undefined;
+    const target = maxScroll(element);
+    const distance = target - element.scrollTop;
+    // A long glide would build every row on its way. A short one owns the offset until it finishes or is interrupted.
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (distance < 1 || distance > element.clientHeight * 2 || reduced) {
       settle();
       return;
     }
-    clearTimeout(jumping);
-    element.scrollTo({ top: maxScroll(element), behavior: "smooth" });
-    jumping = window.setTimeout(() => {
-      jumping = undefined;
-      // The reply may have grown while the scroll ran.
-      if (pinned) settle();
-    }, 300);
+    finishAfterScroll();
+    element.scrollTo({ top: target, behavior: "smooth" });
   }
 
-  /** Opens or closes the turn of the summary row `key`; the summary row stays where it is on screen. */
-  function toggleTurn(key: string, row: HTMLElement) {
-    const rowModel = model();
-    const position = rowModel.positionOf(key);
-    const summary = position === undefined ? undefined : rowModel.rows[position];
-    if (summary?.kind !== "TurnSummaryRow" || !scroller) return;
-    const slot = row.closest<HTMLElement>(".transcript-row");
+  /** Only a reader opening a disclosure takes the view off the bottom, not a row opening itself on an error. */
+  function disclosure(event: MouseEvent | KeyboardEvent) {
+    if (!event.isTrusted || !scroller || !content || !(event.target instanceof Element)) return;
+    const button = event.target.closest("[aria-expanded], .tool-card-toggle, .message-rows-summary-head button");
+    const slot = button?.closest<HTMLElement>(".transcript-row");
+    const key = slot?.dataset.key;
+    if (!slot || key === undefined) return;
+    interruptJump();
     pinned = false;
-    if (slot) anchor = { key, top: slot.offsetTop };
-    turns().setOpen(summary.head, !summary.open);
+    const top = slot.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    anchor = { key, top, scroll: scroller.scrollTop };
   }
 
   createEffect(
@@ -660,10 +717,9 @@ export function TranscriptView(props: TranscriptViewProps) {
       }
     };
     window.addEventListener("keydown", key);
+    // Watch layout inputs only. Observing the column or content also reports our own spacer corrections.
     if (scroller) measure.observe(scroller);
-    if (column) measure.observe(column);
-    // Its height changes with the load-earlier row above the column too (button, spinner, gone), which moves the rows.
-    if (content) measure.observe(content);
+    if (earlier) measure.observe(earlier);
     return () => {
       roomy.removeEventListener("change", applyTextSize);
       window.removeEventListener("pointerup", release);
@@ -704,7 +760,7 @@ export function TranscriptView(props: TranscriptViewProps) {
           subagents={subagents()}
           thoughtMs={thoughtMs()}
           mentions={mentions()}
-          onToggle={(target) => toggleTurn(row().key, target)}
+          onToggle={(summary) => turns().setOpen(summary.head, !summary.open)}
         />
       </div>
     );
@@ -719,7 +775,13 @@ export function TranscriptView(props: TranscriptViewProps) {
             ref={(el) => (scroller = el)}
             onScroll={onScroll}
             onWheel={(event) => wheeled(event.deltaY < 0)}
+            onClick={disclosure}
+            onKeyDown={(event) => {
+              // Tool lines handle Enter and Space directly; buttons dispatch a click.
+              if (event.defaultPrevented && (event.key === "Enter" || event.key === " ")) disclosure(event);
+            }}
             onPointerDown={(event) => {
+              interruptJump();
               keyScroller = scroller;
               if (event.pointerType !== "touch") pressing = true;
             }}
@@ -729,18 +791,19 @@ export function TranscriptView(props: TranscriptViewProps) {
             onTouchCancel={touchLifted}
           >
             <div class="transcript-content" ref={(el) => (content = el)}>
-              <Show when={props.actions.onLoadEarlier}>
-                <div class="transcript-load-earlier" style={{ visibility: topSpace() < 0 ? "hidden" : undefined }}>
-                  <Show
-                    when={!loadingEarlier()}
-                    fallback={<ActivityMark size={20} />}
-                  >
+              <div
+                class="transcript-load-earlier"
+                ref={(el) => (earlier = el)}
+                style={{ visibility: topSpace() < 0 ? "hidden" : undefined }}
+              >
+                <Show when={props.actions.onLoadEarlier}>
+                  <Show when={!loadingEarlier()} fallback={<ActivityMark size={20} />}>
                     <TextButton icon={Symbols.history} onClick={() => loadEarlier(true)}>
                       {t.transcript.loadEarlier}
                     </TextButton>
                   </Show>
-                </div>
-              </Show>
+                </Show>
+              </div>
               <div class="transcript-column" ref={(el) => (column = el)}>
                 <div style={{ height: `${Math.max(0, topSpace())}px`, "margin-top": `${Math.min(0, topSpace())}px` }} />
                 <For each={entries()} keyed={(entry) => entry.row.key}>
