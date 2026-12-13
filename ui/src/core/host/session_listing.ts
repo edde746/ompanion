@@ -1,6 +1,7 @@
 // Port of packages/omp_core/lib/src/host/session_listing.dart.
 import { asJsonObject, integer, isJsonObject, optString, string, type JsonObject } from "../rpc/json_fields";
 import type { HostLink } from "../transport/host_link";
+import { base64Decode } from "../util/base64";
 import { script } from "../util/script";
 import { splitLines } from "../util/text";
 import { hostProbeIsWindows, type HostProbe } from "./probe";
@@ -55,10 +56,18 @@ export async function listSessions(
 ): Promise<SessionSummary[]> {
   const sessionDirs = options.sessionDirs ?? [];
   const marker = newMarker();
+  // Paths and headers repeat across files. Keep the plain listing on older WebViews and hosts without gzip.
+  const compress = typeof DecompressionStream === "function";
   const result = hostProbeIsWindows(probe)
-    ? await runPowerShell(link, probe.commandShell, windowsSessionListScript(marker, sessionDirs))
-    : await runPosixScript(link, posixSessionListScript(marker, sessionDirs));
-  return parseSessionList(scriptResultPayload(result, marker));
+    ? await runPowerShell(link, probe.commandShell, windowsSessionListScript(marker, sessionDirs, compress))
+    : await runPosixScript(link, posixSessionListScript(marker, sessionDirs, compress));
+  const payload = scriptResultPayload(result, marker);
+  if (!payload.startsWith("!")) return parseSessionList(payload);
+  // Compress the entire framed block: a failed awk must still be missing its end marker after decompression.
+  const bytes = base64Decode(payload.slice(1)) as Uint8Array<ArrayBuffer>;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const stdout = await new Response(stream).text();
+  return parseSessionList(scriptResultPayload({ ...result, stdout }, marker));
 }
 
 /**
@@ -66,10 +75,19 @@ export async function listSessions(
  * `==> path <==` headers (one `head` for many files), and turns them into JSON lines with a single awk: the title slot,
  * the header, and the start of the first user message's text.
  */
-export function posixSessionListScript(marker: string, sessionDirs: readonly string[]): string {
-  return `m=${shQuote(marker)}\nset --${sessionDirs.map((d) => ` ${shQuote(d)}`).join("")}\n${posixListBody}`;
+export function posixSessionListScript(marker: string, sessionDirs: readonly string[], compress = false): string {
+  const args = sessionDirs.map((d) => ` ${shQuote(d)}`).join("");
+  return `m=${shQuote(marker)}\nset --${args}\n${posixListBody}${compress ? posixCompress : ""}\n`;
 }
 
+const posixCompress = script` | if command -v gzip >/dev/null && command -v base64 >/dev/null; then
+  printf '\n%s:begin\n!' "$m"
+  gzip -c | base64 && printf '\n%s:end\n' "$m"
+else cat; fi`;
+
+// /dev/null forces head's path banners even for a single file. End a prefix cut mid-line before the next root.
+// Escape character by character: gsub replacement strings treat backslashes differently across awks.
+// Keep the closing quote of the first text: even "" must stop the scan before the next message.
 const posixListBody = script`LC_ALL=C; export LC_ALL
 if stat -c %s / >/dev/null 2>&1; then gnu=1; else gnu=0; fi
 seen='
@@ -89,9 +107,7 @@ $1
     size=\${rec%% *}; rest=\${rec#* }; mtime=\${rest%% *}; f=\${rest#* }
     printf 'F\t%s\t%s\t%s\t%s\n' "$size" "$mtime" "$2" "$f"
   done
-  # /dev/null first: head prints the \`==> path <==\` headers only for two files or more.
   find "$1" -mindepth "$3" -maxdepth "$3" -name '*.jsonl' -type f -exec head -c 16384 /dev/null {} + 2>/dev/null
-  # Ends a prefix cut mid-line, so the next record starts a line.
   printf '\n'
 }
 {
@@ -105,7 +121,6 @@ $1
   fi
   for d in "$@"; do root "$d" "" 1; done
 } | awk -v m="$m" '
-# Character by character: gsub replacement strings treat backslashes differently across awks.
 function esc(s,   out, i, n, c) {
   out = ""; n = length(s)
   for (i = 1; i <= n; i++) {
@@ -138,24 +153,41 @@ BEGIN { printf "\n%s:begin\n", m }
 cur == "" || $0 == "" { next }
 {
   n++
-  if (n == 1 && index($0, "{\"type\":\"title\"") == 1) { slot = $0; next }
+  if (n == 1 && index($0, "{\"type\":\"title\"") == 1) {
+    slot = $0
+    sub(/(,"updatedAt":"[0-9T:.Z-]+")?,"pad":" *"}\r?$/, "}", slot)
+    next
+  }
   if (header == "") { header = $0; next }
-  # The escaped JSON text of the first user message: string content or its first text part, cut to 1 KiB.
   if (first == "" && index($0, "{\"type\":\"message\"") == 1 && (u = index($0, "\"message\":{\"role\":\"user\"")) > 0) {
     rest = substr($0, u)
-    if (match(rest, /"(content|text)":"/)) first = substr(rest, RSTART + RLENGTH, 1024)
+    if (match(rest, /"(content|text)":"/)) {
+      first = substr(rest, RSTART + RLENGTH, 1024)
+      if (match(first, /^([^"\\]|\\.)*"/)) first = substr(first, 1, RLENGTH)
+    }
   }
 }
-END { flush(); printf "%s:end\n", m }'
-`;
+END { flush(); printf "%s:end\n", m }'`;
 
 /**
  * Windows PowerShell equivalent of [posixSessionListScript]: reads up to 16 KiB of each file with `ReadWrite, Delete`
  * sharing, so files omp is writing stay readable.
  */
-export function windowsSessionListScript(marker: string, sessionDirs: readonly string[]): string {
-  return `$m = ${psQuote(marker)}\n$extra = @(${sessionDirs.map(psQuote).join(", ")})\n${windowsListBody}`;
+export function windowsSessionListScript(marker: string, sessionDirs: readonly string[], compress = false): string {
+  const args = sessionDirs.map(psQuote).join(", ");
+  const body = compress ? windowsListBody + windowsCompress : windowsListBody;
+  return `$m = ${psQuote(marker)}\n$extra = @(${args})\n${body}[Console]::Out.Write($block)\n`;
 }
+
+const windowsCompress = script`if ($block.Length -gt 1024) {
+  $s = [IO.MemoryStream]::new()
+  $g = [IO.Compression.GZipStream]::new($s, [IO.Compression.CompressionMode]::Compress)
+  $b = [Text.Encoding]::UTF8.GetBytes($block)
+  $g.Write($b, 0, $b.Length)
+  $g.Dispose()
+  $block = "\`n$m\`:begin\`n!" + [Convert]::ToBase64String($s.ToArray()) + "\`n$m\`:end\`n"
+}
+`;
 
 const windowsListBody = script`$roots = New-Object System.Collections.Generic.List[object]
 function Add-Root([string]$Dir, $ProfileName, [int]$Depth) {
@@ -187,7 +219,11 @@ foreach ($r in $roots) {
         try { $n = $fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() }
         $lines = [System.Text.Encoding]::UTF8.GetString($buf, 0, $n).Split([char]10)
         $next = 1
-        if ($lines[0].StartsWith('{"type":"title"')) { if ($lines.Length -gt 1) { $header = $lines[1] }; $slot = $lines[0]; $next = 2 } else { $header = $lines[0] }
+        if ($lines[0].StartsWith('{"type":"title"')) {
+          if ($lines.Length -gt 1) { $header = $lines[1] }
+          $slot = $lines[0] -creplace '(,"updatedAt":"[0-9T:.Z-]+")?,"pad":" *"}\r?$','}'
+          $next = 2
+        } else { $header = $lines[0] }
         for ($i = $next; $i -lt $lines.Length -and $null -eq $first; $i++) {
           $l = $lines[$i]
           $u = $l.IndexOf('"message":{"role":"user"', [System.StringComparison]::Ordinal)
@@ -196,6 +232,7 @@ foreach ($r in $roots) {
           if ($t.Success) {
             $rest = $l.Substring($u + $t.Index + $t.Length)
             $first = $rest.Substring(0, [Math]::Min(1024, $rest.Length))
+            $first = $first -creplace '^((?:[^"\\]|\\.)*").*','$1'
           }
         }
       } catch { $header = $null }
@@ -207,7 +244,7 @@ foreach ($r in $roots) {
     }
   }
 }
-[Console]::Out.Write("\`n" + $m + ":begin\`n" + $out.ToString() + $m + ":end\`n")
+$block = "\`n" + $m + ":begin\`n" + $out.ToString() + $m + ":end\`n"
 `;
 
 /**

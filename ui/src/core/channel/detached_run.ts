@@ -14,7 +14,7 @@ import { HostLinkException, type HostLink } from "../transport/host_link";
 import { script } from "../util/script";
 import { splitLines, tryParseInt } from "../util/text";
 import { DetachedChannel } from "./detached_channel";
-import type { AttachTools } from "./follow";
+import type { AttachOptions, AttachTools } from "./follow";
 import { logLimits, type LogLimits } from "./log_script";
 import type { RunChannel } from "./run_log";
 import {
@@ -198,13 +198,14 @@ export function listRuns(link: HostLink, probe: HostProbe): Promise<DetachedRun[
  * [generation] at [offset], as if it had stayed attached. Otherwise the current generation is read from its start, or,
  * over [attachWindow] bytes, compacted on the machine by [logScript] and followed from the offset it names. The log is
  * streamed through [followScript], which sends each image once. [tools] names both scripts and the Bun that runs them.
- * `in.jsonl` is read from [inboxOffset], or from its current end when absent.
+ * `in.jsonl` is read from [inboxOffset], or from its current end when absent. With [answersOnly], only dialog
+ * responses cross the link; other commands just advance the offset.
  */
 export function attachRun(
   link: HostLink,
   probe: HostProbe,
   run: DetachedRun,
-  options: { tools: AttachTools; generation?: number; offset?: number; inboxOffset?: number },
+  options: AttachOptions,
 ): Promise<RunChannel> {
   return hostProbeIsWindows(probe)
     ? attachWindowsRun(link, probe, run, options)

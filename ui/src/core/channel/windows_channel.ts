@@ -1,27 +1,19 @@
 // Port of packages/omp_core/lib/src/channel/windows_channel.dart.
 import { hostPath, psQuote, startPowerShell, type CommandShell } from "../host/scripts";
-import { HostLinkException, type HostFiles, type HostLink } from "../transport/host_link";
-import { delay } from "../util/async";
+import type { HostLink } from "../transport/host_link";
 import { script } from "../util/script";
 import type { EventStream } from "../util/stream";
 import { framedLine } from "./detached_channel";
-import { LogFollower, type AttachTools } from "./follow";
-import { attachWindow } from "./log_script";
-import { RunAppender, RunInbox, type InboxLine, type RunChannel } from "./run_log";
-
-/** Reads of a growing file are capped, so one poll never pulls an unbounded amount into memory. */
-const readLimit = 1 << 20;
+import { LogFollower, type AttachOptions } from "./follow";
+import { RunAppender, type InboxLine, type RunChannel } from "./run_log";
 
 /**
- * A [RunChannel] for Windows hosts: [followScript] for [lines] (polling `out.jsonl`: Windows has no `tail`), `in.jsonl`
- * followed over SFTP by polling its size and reading what was added, and a long-running PowerShell appender (started
- * on the first [send]). SFTP cannot append while omp runs: Win32-OpenSSH's sftp-server opens a file for writing with
+ * A [RunChannel] for Windows hosts: [followScript] for both logs and a PowerShell appender started on the first
+ * [send]. SFTP cannot append while omp runs: Win32-OpenSSH's sftp-server opens a file for writing with
  * `FILE_SHARE_WRITE` alone, which fails with a sharing violation against `feed.ps1`'s open read handle.
  */
 export class WindowsRunChannel implements RunChannel {
   private closed = false;
-  private readonly loops: Array<Promise<void>> = [];
-  private readonly inboxReader = new RunInbox({ onListen: () => this.loops.push(this.followInbox()) });
   private appender: Promise<RunAppender> | undefined;
   private writes: Promise<void> = Promise.resolve();
 
@@ -29,44 +21,21 @@ export class WindowsRunChannel implements RunChannel {
   private constructor(
     private readonly link: HostLink,
     private readonly shell: CommandShell,
-    private readonly files: HostFiles,
     readonly dir: string,
-    private readonly inboxFrom: number | undefined,
-    readonly pollMs: number,
     private readonly log: LogFollower,
   ) {}
 
   /**
    * Attaches to the run in [dir] (SFTP path space) on a machine whose SSH exec parses commands with [shell]. See
-   * `attachRun` for [generation], [offset], [inboxOffset] and [tools]; [window] is [attachWindow]; [pollMs] is the
-   * interval between size checks of `in.jsonl` while it is not growing.
+   * `attachRun` for [generation], [offset], [inboxOffset] and [tools]; [window] defaults to [attachWindow].
    */
   static async attach(
     link: HostLink,
     dir: string,
-    options: {
-      shell: CommandShell;
-      tools: AttachTools;
-      generation?: number;
-      offset?: number;
-      inboxOffset?: number;
-      window?: number;
-      pollMs?: number;
-    },
+    options: AttachOptions & { shell: CommandShell },
   ): Promise<WindowsRunChannel> {
-    const log = await LogFollower.start(link, options.shell, "poll", hostPath(dir), options.tools, {
-      generation: options.generation,
-      offset: options.offset ?? 0,
-      window: options.window ?? attachWindow,
-    });
-    let files: HostFiles;
-    try {
-      files = await link.files();
-    } catch (error) {
-      await log.stop();
-      throw error;
-    }
-    return new WindowsRunChannel(link, options.shell, files, dir, options.inboxOffset, options.pollMs ?? 200, log);
+    const log = await LogFollower.start(link, options.shell, "poll", hostPath(dir), options);
+    return new WindowsRunChannel(link, options.shell, dir, log);
   }
 
   get offset(): number {
@@ -86,39 +55,17 @@ export class WindowsRunChannel implements RunChannel {
   }
 
   get inbox(): EventStream<InboxLine> {
-    return this.inboxReader.stream;
+    return this.log.inbox.stream;
   }
 
   get inboxOffset(): number {
-    return this.inboxReader.offset;
-  }
-
-  private async followInbox(): Promise<void> {
-    const path = `${this.dir}/in.jsonl`;
-    try {
-      const size = (await this.files.stat(path))?.size;
-      if (size === undefined) throw new HostLinkException(`no run in ${this.dir}`);
-      const from = this.inboxFrom;
-      this.inboxReader.start(from !== undefined && from >= 0 && from <= size ? from : size);
-      while (!this.closed && !this.inboxReader.closed) {
-        const now = (await this.files.stat(path))?.size;
-        if (now === undefined) throw new HostLinkException(`${path} is gone`);
-        const at = this.inboxReader.readPosition;
-        if (now > at) {
-          this.inboxReader.add(await this.files.read(path, { offset: at, length: Math.min(now - at, readLimit) }));
-          continue;
-        }
-        await delay(this.pollMs);
-      }
-    } catch (error) {
-      if (!this.closed) this.inboxReader.fail(new HostLinkException(`following ${path} failed`, error));
-    }
+    return this.log.inbox.offset;
   }
 
   async send(line: string): Promise<void> {
     if (line.includes("\n")) throw new RangeError("Invalid argument (line): contains a newline");
     if (this.closed) throw new Error(`channel to ${this.dir} is closed`);
-    this.inboxReader.sending();
+    this.log.inbox.sending();
     // Chained, so lines reach the appender in [send] order.
     const handed = this.writes.then(async () => {
       const appender = await this.liveAppender();
@@ -130,9 +77,9 @@ export class WindowsRunChannel implements RunChannel {
       () => undefined,
     );
     try {
-      this.inboxReader.sent(await (await handed).ack);
+      this.log.inbox.sent(await (await handed).ack);
     } catch (error) {
-      this.inboxReader.sent(undefined);
+      this.log.inbox.sent(undefined);
       throw error;
     }
   }
@@ -166,9 +113,7 @@ export class WindowsRunChannel implements RunChannel {
       const appender = this.appender;
       if (appender !== undefined) await (await appender).finish();
     } finally {
-      await Promise.all([this.log.stop(), ...this.loops]);
-      this.inboxReader.close();
-      await this.files.close();
+      await this.log.stop();
     }
   }
 }

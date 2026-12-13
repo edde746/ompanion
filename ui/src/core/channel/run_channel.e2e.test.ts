@@ -1,6 +1,6 @@
 // Both channel transports against a run directory whose "omp" is the test itself. Both follow `out.jsonl` through the
-// follow script: POSIX exec with `tail -F` and the shell appender (macOS and Linux hosts), and polling, `in.jsonl` over
-// SFTP and the PowerShell appender (Windows hosts), here run by PowerShell 7 standing in for `powershell.exe`.
+// follow script: POSIX exec with `tail -F` and the shell appender (macOS and Linux hosts), and polling and the
+// PowerShell appender (Windows hosts), here run by PowerShell 7 standing in for `powershell.exe`.
 // PowerShell 7 on POSIX takes no Windows share-mode lock, so the appenders' mutual exclusion is tested on Windows only.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -19,8 +19,8 @@ import type { Subscription } from "../util/stream";
 import { splitLines } from "../util/text";
 import { DetachedChannel, inlineAppendLimit } from "./detached_channel";
 import { pumpArguments, runMetaToJson } from "./detached_run";
-import { type AttachTools, imageRefWindow } from "./follow";
-import { attachWindow, logLimits } from "./log_script";
+import { type AttachOptions, type AttachTools, imageRefWindow, readHistoryRange } from "./follow";
+import { logLimits } from "./log_script";
 import { RunLogGap, type InboxLine, type RunChannel } from "./run_log";
 import { WindowsRunChannel } from "./windows_channel";
 
@@ -64,19 +64,10 @@ for (const kind of ["exec", "windows"] as const) {
       fs.rmSync(root, { recursive: true, force: true });
     });
 
-    function attach(
-      options: { generation?: number; offset?: number; inboxOffset?: number; window?: number } = {},
-    ): Promise<RunChannel> {
-      const common = {
-        tools,
-        generation: options.generation,
-        offset: options.offset ?? 0,
-        inboxOffset: options.inboxOffset,
-        window: options.window ?? attachWindow,
-      };
+    function attach(options: Omit<AttachOptions, "tools"> = {}): Promise<RunChannel> {
       return kind === "exec"
-        ? DetachedChannel.attach(link, dir, common)
-        : WindowsRunChannel.attach(link, dir, { ...common, shell: "posix", pollMs: 20 });
+        ? DetachedChannel.attach(link, dir, { tools, ...options })
+        : WindowsRunChannel.attach(link, dir, { tools, ...options, shell: "posix" });
     }
 
     function omp(text: string): void {
@@ -116,8 +107,63 @@ for (const kind of ["exec", "windows"] as const) {
       await otherGeneration.close();
     });
 
-    test("appends small and large lines whole and in order", async () => {
+    test("growing frames keep their file offsets across a UTF-8 prefix split and a new attach", async () => {
+      const update = (tail: string) =>
+        JSON.stringify({ type: "message_update", message: { text: "word ".repeat(8000) + tail }, messageId: "m" });
+      const lines = [update("é"), update("è"), update("è"), update("è plus")];
+      omp(lines.join("\n") + "\n");
       const channel = await attach();
+      const frames = new Frames(channel.lines);
+      await frames.next(() => true, { from: 3 });
+      expect(frames.raw).toEqual(lines);
+      expect(channel.offset).toBe(outSize());
+      await channel.close();
+      const again = await attach({ generation: 1, offset: Buffer.byteLength(lines[0]! + "\n") });
+      const rest = new Frames(again.lines);
+      await rest.next(() => true, { from: 2 });
+      expect(rest.raw).toEqual(lines.slice(1));
+      expect(again.offset).toBe(outSize());
+      await again.close();
+    });
+
+    test("dialog-only inbox skips large prompts, retains ownership, and resumes at a file boundary", async () => {
+      const reply = (id: string) => JSON.stringify({ type: "extension_ui_response", id, value: "café" });
+      const path = `${dir}/in.jsonl`;
+      const prompt = JSON.stringify({ type: "prompt", message: "extension_ui_response", data: "x".repeat(1 << 20) });
+      fs.writeFileSync(path, `${prompt}\n${reply("other")}\n`);
+      const firstEnd = fs.statSync(path).size;
+      const channel = await attach({ inboxOffset: 0, answersOnly: true });
+      const seen: InboxLine[] = [];
+      const sub = channel.inbox.listen((line) => seen.push(line));
+      await channel.send(reply("mine"));
+      const lastEnd = fs.statSync(path).size;
+      fs.appendFileSync(path, `{"type":"get_state"}\n`);
+      const end = fs.statSync(path).size;
+      for (let i = 0; i < 250 && channel.inboxOffset < end; i++) await delay(20);
+      expect(channel.inboxOffset).toBe(end);
+      expect(seen).toEqual([
+        { line: reply("other"), end: firstEnd, own: false },
+        { line: reply("mine"), end: lastEnd, own: true },
+      ]);
+      sub.cancel();
+      await channel.close();
+      fs.appendFileSync(path, `${reply("later")}\n`);
+      const again = await attach({ inboxOffset: end, answersOnly: true });
+      expect((await withTimeout(again.inbox.first(), 5000)).line).toBe(reply("later"));
+      await again.close();
+    });
+
+    test.if(kind === "exec")("compressed history reads exact ranges and rejects a short file", async () => {
+      const path = `${dir}/a 'quoted' é.jsonl`;
+      const bytes = Buffer.from("0123456789é".repeat(100000));
+      fs.writeFileSync(path, bytes);
+      const range = await readHistoryRange(link, "posix", tools, path, 11, bytes.length - 16);
+      expect(Buffer.from(range).equals(bytes.subarray(11, -5))).toBe(true);
+      await expect(readHistoryRange(link, "posix", tools, path, bytes.length - 1, 2)).rejects.toThrow("returned");
+    });
+
+    test("appends small and large lines whole and in order", async () => {
+      const channel = await attach({ compressUploads: true });
       const large = JSON.stringify({ id: "big", data: "é".repeat(inlineAppendLimit) });
       await Promise.all([channel.send('{"id":"a"}'), channel.send(large), channel.send("@not-a-file")]);
       expect(fs.readFileSync(`${dir}/in.jsonl`, "utf8")).toBe(`{"id":"a"}\n${large}\n@not-a-file\n`);

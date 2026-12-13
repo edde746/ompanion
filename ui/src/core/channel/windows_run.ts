@@ -34,7 +34,7 @@ import {
   type RunSpec,
   type RunState,
 } from "./detached_run";
-import type { AttachTools } from "./follow";
+import type { AttachOptions } from "./follow";
 import type { LogLimits } from "./log_script";
 import type { RunChannel } from "./run_log";
 import { WindowsRunChannel } from "./windows_channel";
@@ -322,7 +322,7 @@ export function attachWindowsRun(
   link: HostLink,
   probe: HostProbe,
   run: DetachedRun,
-  options: { tools: AttachTools; generation?: number; offset?: number; inboxOffset?: number },
+  options: AttachOptions,
 ): Promise<RunChannel> {
   return WindowsRunChannel.attach(link, toSftpPath(run.dir), { shell: probe.commandShell, ...options });
 }

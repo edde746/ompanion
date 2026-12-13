@@ -60,7 +60,7 @@ decisions.
 | D3 | RPC gaps are closed only by a companion extension: one script the app uploads and loads with `-e` into every rpc process. No upstream omp changes. | User choice. The companion reaches the live main session through `pi.pi.AgentRegistry.global().get(pi.pi.MAIN_AGENT_ID).session`, plus settings with their schema, auth storage, the model registry, session listing, tree navigation, labels, queues, subagent control, user bash and Python, `runEphemeralTurn`, themes (`research/companion-reach.md`). Cost: it depends on omp internals and must be tested against every omp version it serves (§6). |
 | D4 | Protocol v2 is mandatory. The client (`ui/src/core/rpc/`) negotiates v2 and reassembles `rpc_chunk` frames. | `get_available_models` fails on v1 with `RPC response exceeded the transport limit`; on v2 it is 8 chunks, 2,039,508 bytes, 1,039 models. Cached per machine and omp version. |
 | D5 | Every session runs detached from the SSH channel: a per-session run directory, commands appended to `in.jsonl`, output appended to `out.jsonl`. POSIX hosts feed omp with `tail -f in.jsonl | omp`; Windows hosts start omp through WMI with job breakaway and a PowerShell byte pump (§5). | User choice. A dropped connection, a locked phone or a closed app no longer aborts the running turn. Both forms are built and tested in `ui/src/core/channel/`: the POSIX form against real omp and OpenSSH, the Windows form's scripts with PowerShell 7 standing in for Windows PowerShell, and the Windows form end to end on a Windows runner's own Win32-OpenSSH (R3). |
-| D6 | Any device may send to a live session at any time. Appends are serialized by a short lock; every device also tails `in.jsonl` to see what the others sent. Dialogs are settled by the first answer. | User choice. omp ignores `extension_ui_response` frames with unknown ids, so a late second answer is harmless. |
+| D6 | Any device may send to a live session at any time. Appends are serialized by a short lock; every device follows dialog answers in `in.jsonl`. Dialogs are settled by the first answer. | User choice. omp ignores `extension_ui_response` frames with unknown ids, so a late second answer is harmless. |
 | D7 | One SSH stack on every client platform: the Go core's (`golang.org/x/crypto/ssh`, `github.com/pkg/sftp`; `core/ssh.go`, `core/ssh_dial.go`), the same code in every shell: a gomobile framework on Apple and Android, a C library on Linux and Windows. "This computer" on desktop is the core's local exec and PTYs (`core/exec.go`, `core/pty.go`: creack/pty, ConPTY) behind the same `HostLink`. | One implementation instead of one per platform, and it runs on iOS and Android. Covers exec, PTY, SFTP, local forwards (`net.forward`), jump-host chains, ProxyCommand, encrypted OpenSSH and PEM keys, an ssh-agent client, keyboard-interactive, `none` auth, keepalive-based dead-peer detection and key generation (`docs/contracts/bridge.md`). App-side work, in the page: known_hosts, `~/.ssh/config` through `ssh -G`, the prompts. Remote forwards (`-R`) are not built. |
 | D8 | Jump hosts are a connection property: an ordered chain, each hop with its own auth and host-key check. A host behind NAT with a reverse tunnel is a jump through the relay host to `localhost:<port>`. | Each hop is dialed through the previous one's `direct-tcpip` channel (`ssh.connect`'s `jump`), chainable. One code path for bastions and reverse tunnels. |
 | D9 | Desktop reads `~/.ssh/config` through `ssh -G <alias>` and lists aliases from `Host` lines and `Include`. Phones: manual entry, pasted config, or import from a desktop. | `ssh -G` gives the effective config including `Match`, which a parser of our own would have to reimplement. |
@@ -221,7 +221,10 @@ Run directory `~/.ompanion/run/<runId>/`, mode 0700:
   <provider/id>` when the model the session ran on is gone (a provider signed out of, a model dropped from models.yml)
   instead of continuing on another model; the app then asks which model the conversation continues on (Continue on
   another model) and launches again with that `--model`, or leaves the session closed.
-- Attach: `in.jsonl` through `tail -F` from its saved offset; `out.jsonl` through the follow script (`followScript`,
+- On reconnect the host checks the SHA-256 of the companion and both scripts in one call. If the check cannot run,
+  the device checks their bytes over SFTP. Session listings omit title padding and fields after the first message text;
+  hosts with gzip and devices with streaming decompression exchange the listing compressed.
+- Attach: `in.jsonl` from its saved offset and `out.jsonl` through the follow script (`followScript`,
   uploaded next to the companion and run by the probe's Bun, the same script on Windows hosts), which reads the log
   itself in 1 MiB blocks as it grows, woken by `tail -F` on POSIX hosts (on macOS 0.6 ms after an append; Bun's
   `fs.watch`, 18 ms, on Windows) and every 50 ms, and sends each image once. It sees a rotation by the log shrinking or
@@ -252,16 +255,22 @@ Run directory `~/.ompanion/run/<runId>/`, mode 0700:
   shim, else the one on PATH, on Windows. A package omp with no `bun` found needs an install (`ompProblem`). A live
   1.6 GB generation compacted to 58 lines, 647 KB, with the header on the device 0.4–0.7 s after the attach starts
   on macOS; a 1 GB log on a Windows host in 0.9 s, PowerShell included. Replayed whole, the 1.6 GB took 62 s and 3.1 GB
-  of app memory. `in.jsonl` is read from 0 (open dialogs and the answers that closed them). The device then seeds the
+  of app memory. On first attach the host scans `in.jsonl` from 0 and sends only dialog answers and byte offsets.
+  Prompts and attachments are not echoed through this channel. For growing message and progress updates of at least
+  16 KiB, the host sends the changed suffix and a shared byte count. The device restores the prefix before decoding
+  UTF-8 or counting log offsets. The first such update on each connection is self-contained.
+  The device then seeds the
   view from `get_state`, the session history, `get_available_commands`, `get_subagents` and the companion's `hello`,
-  `state.snapshot` and `agents.list`. The history is the session file `meta.json` names, read while omp
+  `state.snapshot` and `agents.list`. Remote history reads of 128 KiB and up use raw deflate; shorter reads use SFTP.
+  The history is the session file `meta.json` names, read while omp
   starts (a rebuild after a session change or a rotation gap: the file `get_state` names), plus `get_entries(since)`
   its last entry (a file over 16 MB: its last 2 MB, earlier 2 MB pages as the reader scrolls up); plain `get_entries`
   only when there is no file or omp does not know that entry, because omp refuses a response over 64 MiB and a 260 MB
   session file's history exceeds it. Every frame, and every `extension_ui_response` any device appends, goes through
   the reducer.
 - Send: one long-running appender per channel, started with the attach, takes `in.lock` per line; lines over 64 KiB
-  are uploaded first.
+  are uploaded first. On remote POSIX hosts, devices with gzip support compress large commands and companion uploads
+  when that saves more than 1 KiB. Bun expands each private staging file before it is appended or installed.
 - Link loss: a session reconnects with jittered backoff (1 s doubling to 30 s) and continues from the last
   frame boundary it read, also across one rotation whose carry holds that point (the follow script streams the new
   generation from its marker, as to a device that stayed attached); a rotation that cut off frames it never read
@@ -353,7 +362,7 @@ against Win32-OpenSSH on a Windows runner (R3). Differences, from `research/wind
   `set BUN_BE_BUN=1&& <bun> <follow.js> …`, which passes Bun's standard handles on; under a PowerShell default
   shell Bun starts through `[Diagnostics.Process]::Start` with the handles inherited, since PowerShell 5.1 re-encodes a
   native program's output. The script runs the replay itself. sshd kills the job when the channel closes. `in.jsonl`
-  is read over SFTP with stat and offset reads.
+  is followed on the host as on POSIX, without polling over SFTP.
 - `meta.json` updates: a PowerShell script under the launch lock, taken over SFTP. A run launched before the pump
   opened its own log (no `OMPANION_PUMP` in its environment) is never rotated.
 - Send: one long-running PowerShell appender per channel opens `in.jsonl` per line for writing with `Read,
@@ -539,7 +548,7 @@ a real tailnet is still open (§12).
 | R4 | `message_update` carries the whole accumulated message each time (O(n²) bytes per reply), `subagent_progress` and a `task` call's updates carry whole snapshots, omp repeats each image in up to five frames, and the SSH stack (`x/crypto/ssh`) has no compression. | coalesce rendering; the pump holds the newest update per message, tool call or subagent with size-based pacing, and writes `message_update` without its event's copy of the message (§5); the follow script sends each image once and deflates its stream, 7–10× on live logs |
 | R5 | The page runs on whatever webview the platform has: iOS 16's WebKit is the oldest the app supports, Android's System WebView and Windows' WebView2 Runtime update on their own schedule, and WebKitGTK comes from the distribution or the Flatpak runtime. An API or CSS feature an old engine lacks breaks the app there. | the build targets `safari16`, `chrome107` and `edge107` (`ui/vite.config.ts`) and `app.md` lists what the page may not use; every shell's smoke run checks the bridge, storage, processes and rendering on its engine. iOS 16, macOS 13 and Android below 14 have not run (§14) |
 | R6 | Two writers on one session file: the app resumes a session a TUI still holds. Before omp 18.4.9 omp only has per-write locks; from 18.4.9 the second writer moves to a new file instead, which splits the conversation. | probe for a write descriptor or a live terminal breadcrumb and read such a session instead of launching into it (D21); POSIX only, so a Windows host can still get a second writer; a run's move to a new file is recorded from omp's `session-persistence` notice (§5) |
-| R7 | Concurrent devices race: two prompts land in either order; a dialog is answered twice. | ordered by `in.jsonl`; every device sees every command; unknown dialog ids are ignored by omp |
+| R7 | Concurrent devices race: two prompts land in either order; a dialog is answered twice. | ordered by `in.jsonl`; every device sees dialog replies; unknown dialog ids are ignored by omp |
 | R8 | A 2 MB model list and a cold start per session over slow links. | cache per machine and omp version |
 | R9 | Private keys on phones. | secure storage; per-device keys installed through a one-time password login |
 | R10 | Run-dir logs hold full transcripts on the host. | 0700 directory, same sensitivity as omp's own session files; secrets bypass them (§5) |

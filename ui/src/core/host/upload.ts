@@ -1,6 +1,36 @@
 // Port of packages/omp_core/lib/src/host/upload.dart.
-import { HostFileExists, HostLinkException, type HostFiles } from "../transport/host_link";
+import { HostFileExists, HostLinkException, type HostFiles, type HostLink } from "../transport/host_link";
 import { concatBytes } from "../util/bytes";
+import { shQuote, startPosixScript } from "./scripts";
+
+/** A private staging file for a script or command. On remote POSIX hosts Bun unpacks it before it can be used. */
+export async function writePart(
+  link: HostLink,
+  files: HostFiles,
+  path: string,
+  bytes: Uint8Array,
+  bun: string | undefined,
+): Promise<void> {
+  if (bun !== undefined && bytes.length >= 64 * 1024 && typeof CompressionStream === "function") {
+    const source = new Response(bytes as Uint8Array<ArrayBuffer>).body!;
+    const zipped = await new Response(source.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    if (zipped.byteLength + 1024 < bytes.length) {
+      const unpack = `const raw=Bun.gunzipSync(new Uint8Array(await Bun.stdin.arrayBuffer()));
+if(raw.length!==${bytes.length})throw Error("wrong upload length");
+require("node:fs").writeFileSync(process.argv[1],raw,{mode:0o600,flag:"wx"})`;
+      const command = `BUN_BE_BUN=1 exec ${shQuote(bun)} -e ${shQuote(unpack)} ${shQuote(path)}`;
+      const process = await startPosixScript(link, command);
+      let error = "";
+      const decoder = new TextDecoder();
+      process.stderr.listen((chunk) => (error += decoder.decode(chunk, { stream: true })));
+      process.write(new Uint8Array(zipped));
+      await process.closeStdin();
+      if ((await process.exit).code !== 0) throw new HostLinkException(`uploading ${path}: ${error}${decoder.decode()}`);
+      return;
+    }
+  }
+  await files.write(path, bytes, { mode: 0o600 });
+}
 
 /**
  * Bytes to upload, pulled one part at a time: a source that waits between parts (an async generator over a download

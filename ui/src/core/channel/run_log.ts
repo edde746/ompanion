@@ -22,12 +22,12 @@ export interface RunChannel extends LineChannel {
   readonly exitCode: number | undefined;
 
   /**
-   * Every line appended to `in.jsonl` from [inboxOffset] on, by any device, in append order. Single subscription;
+   * Commands (only dialog replies for session attaches) from [inboxOffset] on, in append order. Single subscription;
    * reading starts on listen.
    */
   readonly inbox: EventStream<InboxLine>;
 
-  /** Byte offset in `in.jsonl` just past the last line delivered on [inbox]. */
+  /** Byte offset in `in.jsonl` through the last command delivered or skipped. */
   readonly inboxOffset: number;
 }
 
@@ -175,7 +175,7 @@ export class LogCursor {
   private partialLength = 0;
 
   /** [position]: file offset of the next byte to be read. */
-  constructor(public position: number) {}
+  constructor(public position: number, private readonly expand?: (line: Uint8Array) => Uint8Array) {}
 
   /** Bytes after the last newline, not yet a line. */
   get pending(): number {
@@ -196,6 +196,7 @@ export class LogCursor {
         this.partial = [];
         this.partialLength = 0;
       }
+      if (this.expand !== undefined && bytes[0] === 1) bytes = this.expand(bytes);
       this.position += bytes.length + 1;
       const text = decodeLine(bytes);
       if (text !== "") lines.push([text, this.position]);
@@ -291,7 +292,30 @@ export class RunOutput {
     this.parsing = options.generation;
     this.start = options.offset;
     this.inPreamble = preamble > 0;
-    this.cursor = new LogCursor(options.offset - preamble);
+    this.cursor = new LogCursor(options.offset - preamble, (line) => this.expand(line));
+  }
+
+  // The byte prefix can end inside a UTF-8 character. Restore it before decoding or counting log offsets,
+  // even when a rotation will skip the frame itself.
+  private previous = new Uint8Array(0);
+  private previousLength = 0;
+
+  private expand(line: Uint8Array): Uint8Array {
+    const colon = line.indexOf(58, 1);
+    if (colon === 1) return line.subarray(2);
+    const count = colon < 2 || colon > 8 ? undefined : tryParseInt(lenient.decode(line.subarray(1, colon)));
+    if (count === undefined || count < 0 || count > this.previousLength) {
+      throw new HostLinkException("bad update prefix in the attach stream");
+    }
+    const suffix = line.subarray(colon + 1);
+    this.previousLength = count + suffix.length;
+    if (this.previousLength > this.previous.length) {
+      const next = new Uint8Array(Math.max(this.previousLength, Math.min(this.previous.length * 2, 1 << 20)));
+      next.set(this.previous.subarray(0, count));
+      this.previous = next;
+    }
+    this.previous.set(suffix, count);
+    return this.previous.subarray(0, this.previousLength);
   }
 
   get ended(): boolean {
@@ -327,8 +351,15 @@ export class RunOutput {
 
   add(chunk: Uint8Array): void {
     if (this.isEnded) return;
+    let lines: Array<[string, number]>;
+    try {
+      lines = this.cursor.add(chunk);
+    } catch (error) {
+      this.finish(error);
+      return;
+    }
     let shift = 0;
-    for (const [text, rawEnd] of this.cursor.add(chunk)) {
+    for (const [text, rawEnd] of lines) {
       // The consumer receives each line at once and may close the channel in between.
       if (this.isEnded) return;
       if (this.inPreamble) {
@@ -480,7 +511,7 @@ export class RunInbox {
     const subscription = this.events.stream.listen(
       (line) => {
         this.offset = line.end;
-        sink.data(line);
+        if (line.line !== "") sink.data(line);
       },
       { error: sink.error, done: sink.done },
     );
@@ -488,24 +519,28 @@ export class RunInbox {
     return () => subscription.cancel();
   });
 
-  get closed(): boolean {
-    return this.events.closed;
-  }
-
-  /** File offset of the next byte to read. */
-  get readPosition(): number {
-    return this.cursor === undefined ? this.offset : this.cursor.position + this.cursor.pending;
-  }
-
   /** Reading starts at [from]. */
   start(from: number): void {
     this.cursor = new LogCursor(from);
     this.offset = from;
   }
 
-  add(chunk: Uint8Array): void {
+  add(chunk: Uint8Array, answersOnly = false): void {
     if (this.cursor === undefined) throw new Error("RunInbox.add before start");
-    this.held.push(...this.cursor.add(chunk));
+    for (const line of this.cursor.add(chunk)) {
+      if (answersOnly) {
+        const space = line[0].indexOf(" ");
+        const end = tryParseInt(space < 0 ? line[0] : line[0].slice(0, space));
+        if (end === undefined || end < 0) {
+          this.fail(new HostLinkException("bad inbox offset in the attach stream"));
+          return;
+        }
+        // A skip advances the resume point in delivery order, never past a reply awaiting its append ack.
+        line[0] = space < 0 ? "" : line[0].slice(space + 1);
+        line[1] = end;
+      }
+      this.held.push(line);
+    }
     this.release();
   }
 

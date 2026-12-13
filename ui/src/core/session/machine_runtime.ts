@@ -14,7 +14,7 @@ import {
   type RunMeta,
   type RunSpec,
 } from "../channel/detached_run";
-import type { AttachTools } from "../channel/follow";
+import { readHistoryRange, type AttachTools } from "../channel/follow";
 import type { InboxLine, RunChannel } from "../channel/run_log";
 import { uploadCompanion } from "../host/companion";
 import { probeImageTools, type ImageTools } from "../host/host_image";
@@ -573,7 +573,11 @@ export class MachineRuntime {
     const version = probe.ompVersion;
     const uploaded =
       problem === undefined && version !== undefined
-        ? await uploadCompanion(link, { ompVersion: version, bytes: await this.companionBytes(version) })
+        ? await uploadCompanion(link, {
+            ompVersion: version,
+            bytes: await this.companionBytes(version),
+            remote: link.machine === "local" ? undefined : probe,
+          })
         : undefined;
     return { link, probe, uploaded, problem };
   }
@@ -792,7 +796,12 @@ class DetachedAccess implements RunAccess {
   async attach(options: { generation?: number; offset?: number; inboxOffset?: number }): Promise<RunChannel> {
     const ready = await this.machine.ready();
     try {
-      return await attachRun(ready.link, ready.probe, this.run, { tools: ready.tools, ...options });
+      return await attachRun(ready.link, ready.probe, this.run, {
+        tools: ready.tools,
+        answersOnly: true,
+        compressUploads: ready.link.machine !== "local",
+        ...options,
+      });
     } catch (error) {
       let present: DetachedRun[];
       try {
@@ -830,7 +839,12 @@ class DetachedAccess implements RunAccess {
   }
 
   async readSessionFile(sessionPath: string, options: { offset?: number; length?: number } = {}): Promise<Uint8Array> {
-    const files = await (await this.machine.connected()).link.files();
+    const { link, probe, tools } = await this.machine.ready();
+    // Starting Bun for a small file costs more than reading it over the existing SFTP channel.
+    if (link.machine !== "local" && options.length !== undefined && options.length >= 128 * 1024) {
+      return readHistoryRange(link, probe.commandShell, tools, sessionPath, options.offset ?? 0, options.length);
+    }
+    const files = await link.files();
     try {
       return await files.read(toSftpPath(sessionPath), options);
     } finally {

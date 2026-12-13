@@ -9,11 +9,13 @@ import {
   type CommandShell,
 } from "../host/scripts";
 import { HostLinkException, type HostLink, type HostProcess } from "../transport/host_link";
+import { base64Encode } from "../util/base64";
 import { concatBytes } from "../util/bytes";
 import { script } from "../util/script";
 import type { Subscription } from "../util/stream";
 import { parseIntStrict, tryParseInt } from "../util/text";
-import { RunOutput, StderrHead } from "./run_log";
+import { attachWindow } from "./log_script";
+import { RunInbox, RunOutput, StderrHead } from "./run_log";
 import { windowsArg } from "./windows_run";
 
 /**
@@ -38,7 +40,11 @@ export const imageRefWindow = 64;
 export type FollowSource = "tail" | "poll";
 
 /**
- * Streams a run's `out.jsonl` to one attach, with each image sent once. Arguments: the run directory, the generation
+ * `history <base64 path> <offset> <length>` sends one range of a session file.
+ * `inbox|answers <dir> <offset>` follows `in.jsonl` from the byte offset printed on its first line. `answers` sends
+ * only dialog replies, each prefixed by its end offset and a space; an offset alone skips other complete lines.
+ *
+ * `log` streams a run's `out.jsonl` with each image sent once. Arguments: the run directory, the generation
  * and offset to resume from (`-1` and `0` without one), the window `w` (`attachWindow`), the path of `logScript`,
  * the image window ([imageRefWindow]), the [FollowSource] and, for `tail`, its flags (`$tailpoll`).
  *
@@ -72,13 +78,11 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, watch } from "node:fs";
 import { constants, createDeflateRaw } from "node:zlib";
 
-const [dir, generationText, offsetText, windowText, script, imageWindowText, source, ...tailFlags] = process.argv.slice(2);
+const [mode, dir, ...args] = process.argv.slice(2);
+const [generationText, offsetText, windowText, script, imageWindowText, source, ...tailFlags] = args;
 const imageWindow = Number(imageWindowText);
-if (!dir || !script || ![generationText, offsetText, windowText].every((n) => Number.isSafeInteger(Number(n))) ||
-    !Number.isSafeInteger(imageWindow) || imageWindow < 1 || (source !== "tail" && source !== "poll")) {
-  throw new Error(\`usage: follow.js <dir> <generation> <offset> <window> <log.js> <image window> tail|poll [tail flags]; got \${process.argv.slice(2).join(" ")}\`);
-}
-const log = \`\${dir}/out.jsonl\`;
+const inbox = mode === "inbox" || mode === "answers";
+const log = \`\${dir}/\${inbox ? "in" : "out"}.jsonl\`;
 const maxLine = 1024 * 1024;
 const chunkBytes = 256 * 1024;
 const minImage = 1024;
@@ -95,9 +99,11 @@ function stop(code) {
   tail?.kill();
   process.exit(code);
 }
-process.stdin.on("end", () => stop(0));
-process.stdin.on("error", () => stop(0));
-process.stdin.resume();
+if (mode !== "history") {
+  process.stdin.on("end", () => stop(0));
+  process.stdin.on("error", () => stop(0));
+  process.stdin.resume();
+}
 process.stdout.on("error", () => stop(0));
 for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, () => stop(0));
 
@@ -118,6 +124,53 @@ function write(buffers) {
 }
 
 const size = (buffers) => buffers.reduce((n, b) => n + b.length, 0);
+
+async function history(path, position, length) {
+  const fd = openSync(path, "r");
+  try {
+    const block = Buffer.allocUnsafe(Math.min(length, 1 << 20));
+    while (length > 0) {
+      const n = readSync(fd, block, 0, Math.min(block.length, length), position);
+      if (!n) throw new Error("session file ended during history read");
+      await write([block.subarray(0, n)]);
+      position += n;
+      length -= n;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// A prompt can hold megabytes of images. A session only reads dialog answers from this file.
+const parts = [];
+const answer = Buffer.from('"extension_ui_response"');
+function answers(chunk, position) {
+  const out = [];
+  let start = 0;
+  let skipped = false;
+  for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
+    let bytes = chunk.subarray(start, end + 1);
+    if (parts.length) {
+      parts.push(bytes);
+      bytes = Buffer.concat(parts);
+      parts.length = 0;
+    }
+    start = end + 1;
+    skipped = true;
+    if (bytes.indexOf(answer) < 0) continue;
+    try {
+      if (JSON.parse(bytes.toString("utf8"))?.type !== "extension_ui_response") continue;
+    } catch (error) {
+      if (error instanceof SyntaxError) continue;
+      throw error;
+    }
+    skipped = false;
+    out.push(Buffer.from(String(position + start) + " "), bytes);
+  }
+  if (skipped) out.push(Buffer.from(String(position + start) + "\n"));
+  if (start < chunk.length) parts.push(Buffer.from(chunk.subarray(start)));
+  return out;
+}
 
 // Image ids by content hash, and back; ids count up from 1 for this stream.
 const known = new Map();
@@ -151,6 +204,8 @@ function line(bytes, spans, out) {
     return;
   }
   flush(out);
+  // A damaged line need not be JSON. Quote a literal SOH so it never looks like a prefix reference.
+  if (bytes[0] === 1) out.push(Buffer.from("\x01:"));
   frame([bytes], bytes.subarray(0, bytes.length - 1), spans, out, undefined);
 }
 
@@ -197,8 +252,27 @@ function collect(value, images) {
   }
 }
 
+// Once an update outgrows deflate's 32 KiB dictionary, even an unchanged prefix is sent again. Keep one
+// large update per attach. A leading SOH and decimal byte count replace the shared prefix (0 seeds it).
+const updates = ['message_update', 'tool_execution_update', 'subagent_progress'].map(
+  (type) => Buffer.from(\`{"type":"\${type}"\`),
+);
+let previous = Buffer.alloc(0);
+function update(bytes, out) {
+  const limit = Math.min(previous.length, bytes.length) - 1;
+  let n = 0;
+  while (n < limit && previous[n] === bytes[n]) n++;
+  previous = bytes;
+  out.push(Buffer.from("\x01" + n + ":"), bytes.subarray(n));
+}
+
 function frame(lines, json, spans, out, chunkId) {
   if (json.indexOf(imageMark) < 0 || json.indexOf(guardMark) >= 0) {
+    if (spans && lines.length === 1 && json.length >= 16384 && json.length <= maxLine &&
+        updates.some((prefix) => json.subarray(0, prefix.length).equals(prefix))) {
+      update(lines[0], out);
+      return;
+    }
     out.push(...lines);
     return;
   }
@@ -316,6 +390,24 @@ function logSize() {
 }
 
 async function main() {
+  if (mode === "history") {
+    await history(Buffer.from(dir, "base64").toString("utf8"), Number(args[0]), Number(args[1]));
+    stop(0);
+    return;
+  }
+  if (inbox) {
+    const end = readLog((fd) => fstatSync(fd).size);
+    if (end === null) throw new Error("cannot open in.jsonl");
+    const from = Number(args[0]);
+    const offset = from >= 0 && from <= end ? from : end;
+    await write([Buffer.from(String(offset) + "\n")]);
+    return follow(offset);
+  }
+  if (mode !== "log" || !dir || !script ||
+      ![generationText, offsetText, windowText].every((n) => Number.isSafeInteger(Number(n))) ||
+      !Number.isSafeInteger(imageWindow) || imageWindow < 1 || (source !== "tail" && source !== "poll")) {
+    throw new Error("invalid follow arguments");
+  }
   if (!existsSync(\`\${dir}/meta.json\`)) {
     process.stderr.write(\`no run in \${dir}\n\`);
     stop(3);
@@ -405,8 +497,9 @@ async function follow(from, generation) {
   // A null generation is one the log did not name yet when it was found rotated: the next one it names is taken on.
   for (let position = from; ; ) {
     const size = fstatSync(fd).size;
-    const named = generationIn(fd);
+    const named = inbox ? null : generationIn(fd);
     if (size < position) {
+      if (inbox) throw new Error("in.jsonl shrank");
       position = 0;
       generation = named;
     } else if (named !== null && named !== generation) {
@@ -415,7 +508,9 @@ async function follow(from, generation) {
     }
     if (size > position) {
       const n = readSync(fd, block, 0, Math.min(block.length, size - position), position);
-      await write(transform(Buffer.from(block.subarray(0, n)), true));
+      const bytes = block.subarray(0, n);
+      if (inbox) await write(mode === "answers" ? answers(bytes, position) : [bytes]);
+      else await write(transform(Buffer.from(bytes), true));
       position += n;
       continue;
     }
@@ -434,8 +529,81 @@ main().catch((error) => {
 });
 `;
 
-/** `out.jsonl` through [followScript]: the [RunOutput] its header describes, fed with the stream that follows it. */
+/** Windows PowerShell re-encodes native stdout: inherit the handles so the compressed bytes arrive untouched. */
+function execFollow(
+  link: HostLink,
+  shell: CommandShell,
+  tools: AttachTools,
+  params: string[],
+  tail = false,
+): Promise<HostProcess> {
+  const args = [tools.follow, ...params];
+  switch (shell) {
+    case "posix":
+      return startPosixScript(
+        link,
+        `${tail ? posixTailPoll : ""}export BUN_BE_BUN=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0\n` +
+          `exec ${[tools.bun, ...args].map(shQuote).join(" ")}${tail ? " $tailpoll" : ""}\n`,
+        { inflate: true },
+      );
+    case "cmd":
+      return link.exec(
+        "set BUN_BE_BUN=1&& set BUN_RUNTIME_TRANSPILER_CACHE_PATH=0&& " +
+          [tools.bun, ...args].map(windowsArg).join(" "),
+        { inflate: true },
+      );
+    case "powershell":
+      return link.exec(
+        `$i = [System.Diagnostics.ProcessStartInfo]::new(${psQuote(tools.bun)}, ` +
+          `${psQuote(args.map(windowsArg).join(" "))}); $i.UseShellExecute = $false; ` +
+          "$i.EnvironmentVariables['BUN_BE_BUN'] = '1'; $i.EnvironmentVariables['BUN_RUNTIME_TRANSPILER_CACHE_PATH'] = '0'; " +
+          "$p = [System.Diagnostics.Process]::Start($i); " +
+          "$p.WaitForExit(); exit $p.ExitCode",
+        { inflate: true },
+      );
+  }
+}
+
+/** A fixed-size range: a short read is not a complete history page, even on a clean exit. */
+export async function readHistoryRange(
+  link: HostLink,
+  shell: CommandShell,
+  tools: AttachTools,
+  path: string,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  const name = base64Encode(new TextEncoder().encode(path));
+  const process = await execFollow(link, shell, tools, ["history", name, String(offset), String(length)]);
+  const errors = new StderrHead();
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  process.stderr.listen((chunk) => errors.add(chunk));
+  await process.closeStdin();
+  for await (const chunk of process.stdout) {
+    if (at + chunk.length <= length) bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  if ((await process.exit).code !== 0 || at !== length) {
+    throw new HostLinkException(`reading ${length} bytes of ${path} at ${offset} returned ${at}: ${errors.text}`);
+  }
+  return bytes;
+}
+
+export interface AttachOptions {
+  tools: AttachTools;
+  generation?: number;
+  offset?: number;
+  inboxOffset?: number;
+  answersOnly?: boolean;
+  compressUploads?: boolean;
+  window?: number;
+}
+
+/** One attach's output and, on listen, the commands or just the dialog answers other devices append. */
 export class LogFollower {
+  readonly inbox: RunInbox;
+  private inboxFollow: Follower | undefined;
   private outputValue: RunOutput | undefined;
   private readonly follow = new Follower({
     onHeader: (header) => this.onHeader(header),
@@ -447,7 +615,22 @@ export class LogFollower {
   });
 
   /** [dir]: host path of the run directory. */
-  private constructor(readonly dir: string) {}
+  private constructor(readonly dir: string, link: HostLink, shell: CommandShell, options: AttachOptions) {
+    this.inbox = new RunInbox({
+      onListen: () => {
+        const fail = (error: unknown) =>
+          this.inbox.fail(new HostLinkException(`following ${dir}/in.jsonl ended: ${follow.stderr}`, error));
+        const follow = new Follower({
+          onHeader: (header) => this.inbox.start(parseIntStrict(header)),
+          onData: (chunk) => this.inbox.add(chunk, options.answersOnly),
+          onEnd: fail,
+        });
+        this.inboxFollow = follow;
+        const args = [options.answersOnly ? "answers" : "inbox", dir, String(options.inboxOffset ?? -1)];
+        void follow.start(execFollow(link, shell, options.tools, args)).catch(fail);
+      },
+    });
+  }
 
   /**
    * Starts [followScript] for the run in [dir] (host path) under the machine's [shell]. A POSIX shell runs it through
@@ -462,49 +645,20 @@ export class LogFollower {
     shell: CommandShell,
     source: FollowSource,
     dir: string,
-    tools: AttachTools,
-    options: { generation: number | undefined; offset: number; window: number },
+    options: AttachOptions,
   ): Promise<LogFollower> {
     const args = [
-      tools.follow,
+      "log",
       dir,
       `${options.generation ?? -1}`,
-      `${options.offset}`,
-      `${options.window}`,
-      tools.log,
+      `${options.offset ?? 0}`,
+      `${options.window ?? attachWindow}`,
+      options.tools.log,
       `${imageRefWindow}`,
       source,
     ];
-    const follower = new LogFollower(dir);
-    let exec: Promise<HostProcess>;
-    switch (shell) {
-      case "posix":
-        exec = startPosixScript(
-          link,
-          `${source === "tail" ? posixTailPoll : ""}export BUN_BE_BUN=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0\n` +
-            `exec ${[tools.bun, ...args].map(shQuote).join(" ")}${source === "tail" ? " $tailpoll" : ""}\n`,
-          { inflate: true },
-        );
-        break;
-      case "cmd":
-        exec = link.exec(
-          "set BUN_BE_BUN=1&& set BUN_RUNTIME_TRANSPILER_CACHE_PATH=0&& " +
-            [tools.bun, ...args].map(windowsArg).join(" "),
-          { inflate: true },
-        );
-        break;
-      case "powershell":
-        exec = link.exec(
-          `$i = [System.Diagnostics.ProcessStartInfo]::new(${psQuote(tools.bun)}, ` +
-            `${psQuote(args.map(windowsArg).join(" "))}); $i.UseShellExecute = $false; ` +
-            "$i.EnvironmentVariables['BUN_BE_BUN'] = '1'; $i.EnvironmentVariables['BUN_RUNTIME_TRANSPILER_CACHE_PATH'] = '0'; " +
-            "$p = [System.Diagnostics.Process]::Start($i); " +
-            "$p.WaitForExit(); exit $p.ExitCode",
-          { inflate: true },
-        );
-        break;
-    }
-    await follower.follow.start(exec);
+    const follower = new LogFollower(dir, link, shell, options);
+    await follower.follow.start(execFollow(link, shell, options.tools, args, source === "tail"));
     return follower;
   }
 
@@ -528,7 +682,8 @@ export class LogFollower {
 
   /** Ends the script and [output]. */
   async stop(): Promise<void> {
-    await this.follow.stop();
+    this.inbox.close();
+    await Promise.all([this.follow.stop(), this.inboxFollow?.stop()]);
     this.output.finish();
   }
 }
@@ -536,7 +691,7 @@ export class LogFollower {
 const strict = new TextDecoder("utf-8", { fatal: true });
 
 /** A script that prints one header line, then streams, and runs until its stdin closes. */
-export class Follower {
+class Follower {
   /** Runs before the first [onData]; throwing fails [start]. */
   readonly onHeader: (header: string) => void;
   readonly onData: (chunk: Uint8Array) => void;

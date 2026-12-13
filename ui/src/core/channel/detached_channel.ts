@@ -1,17 +1,16 @@
 // Port of packages/omp_core/lib/src/channel/detached_channel.dart.
-import { newMarker, posixLockFunctions, posixTailPoll, shQuote, startPosixScript, toSftpPath } from "../host/scripts";
-import { HostLinkException, type HostLink } from "../transport/host_link";
+import { newMarker, posixLockFunctions, shQuote, startPosixScript, toSftpPath } from "../host/scripts";
+import { writePart } from "../host/upload";
+import type { HostLink } from "../transport/host_link";
 import { ignore } from "../util/async";
 import { script } from "../util/script";
 import type { EventStream } from "../util/stream";
-import { parseIntStrict } from "../util/text";
-import { Follower, LogFollower, type AttachTools } from "./follow";
-import { attachWindow } from "./log_script";
-import { RunAppender, RunInbox, type InboxLine, type RunChannel } from "./run_log";
+import { LogFollower, type AttachOptions } from "./follow";
+import { RunAppender, type InboxLine, type RunChannel } from "./run_log";
 
 /**
  * Lines up to this size are appended through the appender's stdin. `sh`'s `read` takes one byte per system call from
- * a pipe (64 KiB: 15 ms under dash, 33 ms under macOS bash), so longer lines are uploaded over SFTP first and appended
+ * a pipe (64 KiB: 15 ms under dash, 33 ms under macOS bash), so longer lines are uploaded first and appended
  * with `cat`.
  */
 export const inlineAppendLimit = 64 * 1024;
@@ -29,15 +28,13 @@ export function framedLine(line: string): Uint8Array {
 
 /**
  * A [RunChannel] to a run on a POSIX machine, over exec channels: [followScript] for [lines] (woken by `tail -F`),
- * `tail -F in.jsonl` for [inbox] (started on listen), and a long-running appender that adds each sent line to
+ * the same script for [inbox] (started on listen), and a long-running appender that adds each sent line to
  * `in.jsonl` under the `in.lock` `mkdir` lock (started with the attach). Each script ends when its stdin closes, so
  * nothing outlives the channel on the machine, even when the connection drops.
  */
 export class DetachedChannel implements RunChannel {
   private closed = false;
   private log!: LogFollower;
-  private inboxFollow: Follower | undefined;
-  private readonly inboxReader = new RunInbox({ onListen: () => void this.startInbox() });
   private appender: Promise<RunAppender> | undefined;
   private writes: Promise<void> = Promise.resolve();
 
@@ -45,7 +42,7 @@ export class DetachedChannel implements RunChannel {
   private constructor(
     private readonly link: HostLink,
     readonly dir: string,
-    private readonly inboxFrom: number | undefined,
+    private readonly uploadBun: string | undefined,
   ) {}
 
   /**
@@ -55,9 +52,9 @@ export class DetachedChannel implements RunChannel {
   static async attach(
     link: HostLink,
     dir: string,
-    options: { tools: AttachTools; generation?: number; offset?: number; inboxOffset?: number; window?: number },
+    options: AttachOptions,
   ): Promise<DetachedChannel> {
-    const channel = new DetachedChannel(link, dir, options.inboxOffset);
+    const channel = new DetachedChannel(link, dir, options.compressUploads ? options.tools.bun : undefined);
     // Started alongside the log follower: the client's first send (`negotiate_protocol`, right after `ready` or the
     // attach) waited up to 190 ms for this exec channel and its script over SSH to an M3 MacBook Air. A failed start
     // reaches the sends waiting for it; the next send starts another.
@@ -65,11 +62,7 @@ export class DetachedChannel implements RunChannel {
     ignore(appender);
     channel.appender = appender;
     try {
-      channel.log = await LogFollower.start(link, "posix", "tail", dir, options.tools, {
-        generation: options.generation,
-        offset: options.offset ?? 0,
-        window: options.window ?? attachWindow,
-      });
+      channel.log = await LogFollower.start(link, "posix", "tail", dir, options);
     } catch (error) {
       await channel.endAppender();
       throw error;
@@ -94,35 +87,17 @@ export class DetachedChannel implements RunChannel {
   }
 
   get inbox(): EventStream<InboxLine> {
-    return this.inboxReader.stream;
+    return this.log.inbox.stream;
   }
 
   get inboxOffset(): number {
-    return this.inboxReader.offset;
-  }
-
-  private async startInbox(): Promise<void> {
-    const follow = new Follower({
-      onHeader: (header) => this.inboxReader.start(parseIntStrict(header)),
-      onData: (chunk) => this.inboxReader.add(chunk),
-      onEnd: (error) => {
-        if (!this.closed) {
-          this.inboxReader.fail(new HostLinkException(`following ${this.dir}/in.jsonl ended: ${follow.stderr}`, error));
-        }
-      },
-    });
-    this.inboxFollow = follow;
-    try {
-      await follow.start(startPosixScript(this.link, inboxScript(this.dir, this.inboxFrom)));
-    } catch (error) {
-      if (!this.closed) this.inboxReader.fail(error);
-    }
+    return this.log.inbox.offset;
   }
 
   async send(line: string): Promise<void> {
     if (line.includes("\n")) throw new RangeError("Invalid argument (line): contains a newline");
     if (this.closed) throw new Error(`channel to ${this.dir} is closed`);
-    this.inboxReader.sending();
+    this.log.inbox.sending();
     const handed = this.writes.then(() => this.write(line));
     // The chain only keeps the writes in order; each send gets its own error below.
     this.writes = handed.then(
@@ -130,9 +105,9 @@ export class DetachedChannel implements RunChannel {
       () => undefined,
     );
     try {
-      this.inboxReader.sent(await (await handed).ack);
+      this.log.inbox.sent(await (await handed).ack);
     } catch (error) {
-      this.inboxReader.sent(undefined);
+      this.log.inbox.sent(undefined);
       throw error;
     }
   }
@@ -149,7 +124,7 @@ export class DetachedChannel implements RunChannel {
     const name = `up-${newMarker()}.part`;
     const files = await this.link.files();
     try {
-      await files.write(toSftpPath(`${this.dir}/${name}`), framed, { mode: 0o600 });
+      await writePart(this.link, files, toSftpPath(`${this.dir}/${name}`), framed, this.uploadBun);
     } finally {
       await files.close();
     }
@@ -198,26 +173,9 @@ export class DetachedChannel implements RunChannel {
     this.closed = true;
     await this.writes;
     await this.endAppender();
-    await Promise.all([this.log.stop(), this.inboxFollow?.stop()]);
-    this.inboxReader.close();
+    await this.log.stop();
   }
 }
-
-/** Header: the start offset: [from] when it is within the file, otherwise the file's current end. */
-function inboxScript(dir: string, from: number | undefined): string {
-  return `d=${shQuote(dir)}; o0=${from ?? -1}\n${posixTailPoll}${inboxBody}`;
-}
-
-const inboxBody = script`s=$(wc -c < "$d/in.jsonl" | tr -d ' ')
-if [ -z "$s" ]; then echo "no run in $d" >&2; exit 3; fi
-o=$s
-if [ "$o0" -ge 0 ] && [ "$o0" -le "$s" ]; then o=$o0; fi
-printf '%s\n' "$o"
-tail $tailpoll -c +$((o + 1)) -F "$d/in.jsonl" &
-t=$!
-cat > /dev/null
-kill "$t" 2>/dev/null
-`;
 
 /**
  * Acknowledges each line with `<status> <in.jsonl size>`, the size measured under the lock, so it is exactly the end
