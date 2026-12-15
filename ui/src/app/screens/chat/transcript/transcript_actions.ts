@@ -49,6 +49,12 @@ export interface TranscriptActions {
 export const TranscriptScope = createContext<Accessor<TranscriptActions>>();
 
 /**
+ * The name of the model the transcript's user messages tagged with the pseudonym `agent` (`m1`), which a reply cites
+ * as `$$MDL1$$`; undefined where no loaded message tagged it. It reads the transcript, so a caller in JSX follows it.
+ */
+export const TaggedModelName = createContext<(agent: string) => string | undefined>(() => undefined);
+
+/**
  * The transcript's PageStorage: state a row keeps while it leaves the DOM. Rows are windowed, so a row that scrolls
  * far out of view is disposed and built again when it comes back.
  */

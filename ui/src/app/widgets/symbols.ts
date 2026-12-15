@@ -93,6 +93,7 @@ export { default as menu } from "@material-symbols/svg-400/outlined/menu.svg?raw
 export { default as menu_open } from "@material-symbols/svg-400/outlined/menu_open.svg?raw";
 export { default as more_horiz } from "@material-symbols/svg-400/outlined/more_horiz.svg?raw";
 export { default as more_vert } from "@material-symbols/svg-400/outlined/more_vert.svg?raw";
+export { default as movie } from "@material-symbols/svg-400/outlined/movie.svg?raw";
 export { default as my_location_fill } from "@material-symbols/svg-400/outlined/my_location-fill.svg?raw";
 export { default as neurology } from "@material-symbols/svg-400/outlined/neurology.svg?raw";
 export { default as notes } from "@material-symbols/svg-400/outlined/notes.svg?raw";

@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   blockGap,
+  citationAt,
   type CustomBlock,
   fitColumns,
   machineImagePath,
@@ -174,6 +175,21 @@ describe("rewriteDollarMath", () => {
 
   test("inline math does not cross lines", () => {
     expect(rewriteDollarMath("$a\nb$")).toBe("$a\nb$");
+  });
+
+  test("omp's citations stay as written and neither open nor close math", () => {
+    const cited = "Use $$MDL4$$ for $$IMG1$$, $$VID2$$, $$ATT3$$ and $$SEC10$$.";
+    expect(rewriteDollarMath(cited)).toBe(cited);
+    expect(rewriteDollarMath("Calls cost $0.02 on $$MDL4$$ today.")).toBe("Calls cost $0.02 on $$MDL4$$ today.");
+    expect(rewriteDollarMath("$$ x and $$MDL4$$")).toBe("$$ x and $$MDL4$$");
+    expect(rewriteDollarMath("$$x^2$$ by $$MDL4$$, $y$")).toBe("\\[x^2\\] by $$MDL4$$, \\(y\\)");
+  });
+
+  test("a citation names its kind and the number omp gave the item", () => {
+    expect(citationAt("ask $$MDL12$$ now", 4)).toEqual({ kind: "MDL", n: "12", length: 9 });
+    expect(citationAt("ask $$MDL12$$ now", 3)).toBeUndefined();
+    expect(citationAt("$$MDL0$$", 0)).toBeUndefined();
+    expect(citationAt("$$TAG1$$", 0)).toBeUndefined();
   });
 });
 

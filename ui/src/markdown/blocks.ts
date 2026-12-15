@@ -436,10 +436,37 @@ export function fitColumns(contents: readonly number[], codes: readonly number[]
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
+/** What a citation names: an image, a video, a wrapped paste, a tagged model or a secret of the user's messages. */
+export type CitationKind = "IMG" | "VID" | "ATT" | "MDL" | "SEC";
+
+const citationKinds: readonly CitationKind[] = ["IMG", "VID", "ATT", "MDL", "SEC"];
+
+/**
+ * A citation in a reply. omp (19.4.2+) shows the model each image, video, wrapped paste, tagged model and secret of a
+ * user message as a numbered tag and has it cite one as `$$IMG1$$`, `$$VID1$$`, `$$ATT1$$`, `$$MDL1$$` or `$$SEC1$$`
+ * (a model's number is its pseudonym's: `$$MDL4$$` is `m4`). `n` is the number as written, `length` the token's.
+ */
+export interface Citation {
+  readonly kind: CitationKind;
+  readonly n: string;
+  readonly length: number;
+}
+
+const citationToken = new RegExp(String.raw`\$\$(${citationKinds.join("|")})([1-9][0-9]*)\$\$`, "y");
+
+/** The citation token that starts at `at` in `text`, if one does. */
+export function citationAt(text: string, at: number): Citation | undefined {
+  citationToken.lastIndex = at;
+  const match = citationToken.exec(text);
+  const kind = citationKinds.find((known) => known === match?.[1]);
+  return match === null || kind === undefined ? undefined : { kind, n: match[2]!, length: match[0].length };
+}
+
 /**
  * Rewrites `$…$` and `$$…$$` math into the `\(…\)` and `\[…\]` forms the renderer takes, outside fenced code and
  * inline code spans. An inline `$` follows Pandoc's rule: the opening `$` has a non-space right after it, the closing
  * `$` a non-space right before it and no digit after it, both on one line, so prices like "$5 and $10" stay text.
+ * A citation (`citationAt`) stays as written and neither opens nor closes math.
  */
 export function rewriteDollarMath(source: string, progress?: { math?: { source: string; rewritten: string } }): string {
   if (!source.includes("$")) return source;
@@ -529,7 +556,13 @@ function rewriteInline(text: string): string {
       continue;
     }
     if (text.charCodeAt(i + 1) === 0x24) {
-      const close = unescapedIndexOf(text, "$$", i + 2);
+      const citation = citationAt(text, i);
+      if (citation !== undefined) {
+        out += text.slice(i, i + citation.length);
+        i += citation.length;
+        continue;
+      }
+      const close = displayMathClose(text, i + 2);
       if (close !== -1 && text.slice(i + 2, close).trim() !== "") {
         out += `\\[${text.slice(i + 2, close)}\\]`;
         i = close + 2;
@@ -560,6 +593,17 @@ function unescapedIndexOf(text: string, pattern: string, from: number): number {
   return at;
 }
 
+/** The index of the `$$` closing the display math whose content starts at `from`, past citations, or -1. */
+function displayMathClose(text: string, from: number): number {
+  let at = unescapedIndexOf(text, "$$", from);
+  while (at !== -1) {
+    const citation = citationAt(text, at);
+    if (citation === undefined) break;
+    at = unescapedIndexOf(text, "$$", at + citation.length);
+  }
+  return at;
+}
+
 /** The index of the `$` closing the inline math opened at `open`, or -1. */
 function inlineMathClose(text: string, open: number): number {
   const n = text.length;
@@ -572,6 +616,11 @@ function inlineMathClose(text: string, open: number): number {
       continue;
     }
     if (unit !== 0x24 || j === open + 1) continue;
+    const citation = citationAt(text, j);
+    if (citation !== undefined) {
+      j += citation.length - 1;
+      continue;
+    }
     if (isSpace(text.charCodeAt(j - 1))) continue;
     if (j + 1 < n && text.charCodeAt(j + 1) >= 0x30 && text.charCodeAt(j + 1) <= 0x39) continue;
     return j;

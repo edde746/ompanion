@@ -1,4 +1,5 @@
 // Port of lib/sessions/message_mentions.dart.
+import type { TranscriptItem } from "../../core/store/transcript";
 
 /**
  * A piece of a user message: typed text, a reference to a file or a tagged model. The parts' sources joined are the
@@ -69,6 +70,24 @@ export function messageMentionAmong(mention: MessageMention, paths: readonly str
 
 /** omp's `MODEL_MENTION_TAG_RE` (packages/tui/src/prompt/model-mention-syntax.ts). Global: for matchAll and replace. */
 export const modelTag = /<model agent="(m\d+)" name="([^"]*)"\/>/g;
+
+/**
+ * The name the first user message of `items` that tags the model with the pseudonym `agent` (`m4`) gives it: what a
+ * reply's `$$MDL4$$` cites, as omp resolves it; undefined when none does.
+ */
+export function taggedModelName(items: readonly TranscriptItem[], agent: string): string | undefined {
+  // The transcript changes with every streamed delta and messages can hold long pastes: look for the tag before
+  // matching it.
+  const needle = `<model agent="${agent}" `;
+  for (const item of items) {
+    if (item.kind !== "UserItem") continue;
+    for (const block of item.content) {
+      if (block.kind !== "TextBlock" || !block.text.includes(needle)) continue;
+      for (const tag of block.text.matchAll(modelTag)) if (tag[1] === agent) return tag[2];
+    }
+  }
+  return undefined;
+}
 
 // omp's rules (packages/coding-agent/src/utils/file-mentions.ts, `extractFileMentions`): FILE_MENTION_REGEX, a match
 // counts only at the start or after MENTION_BOUNDARY_REGEX, and an unquoted path loses leading and trailing

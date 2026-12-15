@@ -1153,6 +1153,10 @@ export type Translations = {
     readonly copyOutput: string;
     readonly fromAgent: string;
     readonly automatic: string;
+    readonly citedImage: (args: { n: Param }) => string;
+    readonly citedVideo: (args: { n: Param }) => string;
+    readonly citedPaste: (args: { n: Param }) => string;
+    readonly citedSecret: (args: { n: Param }) => string;
     readonly waiting: string;
     readonly waitingElapsed: (args: { seconds: Param }) => string;
     readonly thinking: string;

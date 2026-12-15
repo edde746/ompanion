@@ -1,5 +1,6 @@
 // Port of lib/screens/chat/mention_spans.dart.
 import type { JSX } from "@solidjs/web";
+import type { CitationKind } from "../../../markdown/blocks";
 import { t } from "../../i18n/i18n";
 import {
   type MessagePart,
@@ -57,6 +58,23 @@ export function modelChipSpan(name: string, options: { agent?: string } = {}): J
   return chip(Symbols.auto_awesome, name, {
     tooltip: agent === undefined ? undefined : () => t.chat.modelAgent({ agent }),
   });
+}
+
+/**
+ * A reply's citation of an image, video, wrapped paste or secret of the user's messages (omp's `$$IMG1$$`, `$$VID1$$`,
+ * `$$ATT1$$`, `$$SEC1$$`) as an inline chip: the kind's icon and name with the number omp gave the item.
+ */
+export function citationChipSpan(kind: Exclude<CitationKind, "MDL">, n: string): JSX.Element {
+  switch (kind) {
+    case "IMG":
+      return chip(Symbols.image, t.transcript.citedImage({ n }), { tooltip: undefined });
+    case "VID":
+      return chip(Symbols.movie, t.transcript.citedVideo({ n }), { tooltip: undefined });
+    case "ATT":
+      return chip(Symbols.notes, t.transcript.citedPaste({ n }), { tooltip: undefined });
+    case "SEC":
+      return chip(Symbols.lock, t.transcript.citedSecret({ n }), { tooltip: undefined });
+  }
 }
 
 function chip(

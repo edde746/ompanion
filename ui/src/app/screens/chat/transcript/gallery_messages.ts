@@ -150,6 +150,7 @@ const bunTest = [
 const reply = `## Token bucket
 
 The bucket holds at most **60 tokens** and refills one a second, so a client can burst, then settles at the steady rate.
+$$MDL1$$ checked the refill math.
 
 - \`allowance()\` takes a token or says how long to wait
 - the wait is the time to the next token: $t = (1 - b) / r$ for a bucket at $b$ tokens refilling $r$ a second
@@ -286,7 +287,7 @@ export function messageGallery(): TranscriptItem[] {
     },
     assistant(
       t(9, 3),
-      [{ type: "text", text: "That is the 429 page with `Retry-After: 12`; the client waits and retries on its own." }],
+      [{ type: "text", text: "$$IMG1$$ is the 429 page with `Retry-After: 12`; the client waits and retries alone." }],
       { usage: usage(13_020, 41, 0.0061), duration: 1300 },
     ),
     { role: "bashExecution", command: "bun test src/routes", output: bunTest, exitCode: 0, timestamp: t(10) },

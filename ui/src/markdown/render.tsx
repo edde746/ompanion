@@ -5,13 +5,14 @@
 import type { JSX } from "@solidjs/web";
 import { Dynamic } from "@solidjs/web";
 import MarkdownIt, { type StateBlock, type StateInline, type Token } from "markdown-it";
-import { createSignal, For, Match, onSettled, Switch, useContext } from "solid-js";
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch, useContext } from "solid-js";
 import { t } from "../app/i18n/i18n";
+import { citationChipSpan, modelChipSpan } from "../app/screens/chat/mention_spans";
 import { CodeBlock, SideScrollView } from "../app/screens/chat/transcript/code_block";
 import { languageForFence } from "../app/screens/chat/transcript/highlighter";
 import { MachineImage } from "../app/screens/chat/transcript/images_view";
 import { MarkdownJoinsLines, openTranscriptLink } from "../app/screens/chat/transcript/markdown";
-import { TranscriptScope } from "../app/screens/chat/transcript/transcript_actions";
+import { TaggedModelName, TranscriptScope } from "../app/screens/chat/transcript/transcript_actions";
 import { isWebLink } from "../app/screens/external_links";
 import { appLogger } from "../app/utils/app_logger";
 import { ActivityMark } from "../app/widgets/activity_mark";
@@ -21,7 +22,14 @@ import * as Symbols from "../app/widgets/symbols";
 import { tooltip } from "../app/widgets/tooltip";
 import { call } from "../bridge";
 import { asJsonObject, string } from "../core/rpc/json_fields";
-import { fitColumns, machineImagePath, type MarkdownBlock, type MarkdownTable, type TextAlign } from "./blocks";
+import {
+  citationAt,
+  fitColumns,
+  machineImagePath,
+  type MarkdownBlock,
+  type MarkdownTable,
+  type TextAlign,
+} from "./blocks";
 import type * as MathModule from "./math";
 
 // `html: false`: text from a model never becomes markup in the app's page.
@@ -33,6 +41,7 @@ md.disable(["code", "lheading", "reference"]);
 md.normalizeLink = (url) => url;
 md.validateLink = (url) => !/^\s*(?:javascript|vbscript):/i.test(url);
 md.inline.ruler.before("escape", "math_inline", mathInline);
+md.inline.ruler.before("escape", "citation", citationInline);
 md.block.ruler.before("fence", "math_block", mathBlock, { alt: ["paragraph", "blockquote", "list"] });
 
 /**
@@ -52,6 +61,16 @@ function mathInline(state: StateInline, silent: boolean): boolean {
     token.info = open === 0x28 ? "inline" : "display";
   }
   state.pos = end + 2;
+  return true;
+}
+
+/** A citation (`citationAt`), which `rewriteDollarMath` leaves as written: one token holding it. */
+function citationInline(state: StateInline, silent: boolean): boolean {
+  if (state.src.charCodeAt(state.pos) !== 0x24) return false;
+  const citation = citationAt(state.src, state.pos);
+  if (citation === undefined || state.pos + citation.length > state.posMax) return false;
+  if (!silent) state.push("citation", "", 0).content = state.src.slice(state.pos, state.pos + citation.length);
+  state.pos += citation.length;
   return true;
 }
 
@@ -263,6 +282,18 @@ function renderInlines(tokens: readonly Token[], from = 0, to = tokens.length): 
       case "math":
         out.push(<MathView tex={token.content} display={token.info === "display"} />);
         break;
+      case "citation": {
+        // `citationInline` wrote the token it matched.
+        const citation = citationAt(token.content, 0)!;
+        out.push(
+          citation.kind === "MDL" ? (
+            <CitedModel agent={`m${citation.n}`} source={token.content} />
+          ) : (
+            citationChipSpan(citation.kind, citation.n)
+          ),
+        );
+        break;
+      }
     }
   }
   return out;
@@ -281,6 +312,21 @@ function Link(props: { href: string; children: JSX.Element }) {
     >
       {props.children}
     </a>
+  );
+}
+
+/**
+ * A tagged model a reply cites: its chip once a user message of the transcript names the model, else the token as
+ * written, as omp leaves a citation it cannot resolve.
+ */
+function CitedModel(props: { agent: string; source: string }) {
+  const modelName = useContext(TaggedModelName);
+  // A memo: the lookup reads the transcript, which changes with every streamed delta; the name seldom does.
+  const name = createMemo(() => modelName(props.agent));
+  return (
+    <Show when={name() !== undefined} fallback={props.source}>
+      {modelChipSpan(name() ?? "", { agent: props.agent })}
+    </Show>
   );
 }
 

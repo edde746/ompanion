@@ -63,7 +63,7 @@ what stock lacks.
 | Magic keywords | typed | passed through | composer highlight | M2 |
 | User bash `!`, `!!` | `!` | CE `executeBash` (streamed, `excludeFromContext`), `abortBash` | composer | M2 |
 | User Python `$`, `$$` | `$` | CE `executePython` | composer | M2 |
-| Model mention `^` (tag a model for delegation) | `^` | RPC `prompt` carries `^provider/id`; omp expands it (pseudonym `m<N>`, `model_mention` entry, session agent for `task`; the `<model agent name/>` tag in the message text up to 19.4.1, a `model` part of the message's `richText` from 19.4.2). APP: the `^` list from `get_available_models`, filtered and ordered like the model picker; none in `!`/`$` drafts | composer chip, transcript chips, queue chips up to omp 19.4.1 (later omp queues the text as typed) | M2 |
+| Model mention `^` (tag a model for delegation) | `^` | RPC `prompt` carries `^provider/id`; omp expands it (pseudonym `m<N>`, `model_mention` entry, session agent for `task`; the `<model agent name/>` tag in the message text up to 19.4.1, a `model` part of the message's `richText` from 19.4.2). From 19.4.2 a reply cites a tagged model as `$$MDL<N>$$` (and images, videos, wrapped pastes, secrets as `$$IMG<N>$$`, `$$VID<N>$$`, `$$ATT<N>$$`, `$$SEC<N>$$`). APP: the `^` list from `get_available_models`, filtered and ordered like the model picker; none in `!`/`$` drafts | composer chip, transcript chips, reply citation chips, queue chips up to omp 19.4.1 (later omp queues the text as typed) | M2 |
 | Side question | `/btw` | CE `runEphemeralTurn` | side panel | M6 |
 | `/omfg` | slash | CE-R (`runEphemeralTurn` + TTSR rule) | dialog | M6 |
 | `/tan` | slash | CE-R | dialog | M6 |

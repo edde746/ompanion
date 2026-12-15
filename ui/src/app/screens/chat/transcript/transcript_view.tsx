@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } f
 import type { SessionView, Subagent } from "../../../../core/store/session_view";
 import type { FileMentionItem, ToolResultItem, TranscriptItem, UserItem } from "../../../../core/store/transcript";
 import { t } from "../../../i18n/i18n";
+import { taggedModelName } from "../../../sessions/message_mentions";
 import { TurnExpansion } from "../../../sessions/turn_expansion";
 import { ActivityMark } from "../../../widgets/activity_mark";
 import { IconButton, TextButton } from "../../../widgets/button";
@@ -10,7 +11,7 @@ import * as Symbols from "../../../widgets/symbols";
 import { pageScrollEvent, pageTouchEvent } from "../../page_frame/page_frame";
 import { TranscriptRowView } from "./message_rows";
 import { RowExtents } from "./row_extents";
-import { type TranscriptActions, TranscriptScope, TranscriptStorage } from "./transcript_actions";
+import { TaggedModelName, type TranscriptActions, TranscriptScope, TranscriptStorage } from "./transcript_actions";
 import {
   awaitingReply,
   type TranscriptRow,
@@ -806,9 +807,11 @@ export function TranscriptView(props: TranscriptViewProps) {
               </div>
               <div class="transcript-column" ref={(el) => (column = el)}>
                 <div style={{ height: `${Math.max(0, topSpace())}px`, "margin-top": `${Math.min(0, topSpace())}px` }} />
-                <For each={entries()} keyed={(entry) => entry.row.key}>
-                  {(entry) => <Slot entry={entry()} />}
-                </For>
+                <TaggedModelName value={(agent) => taggedModelName(props.view.transcript, agent)}>
+                  <For each={entries()} keyed={(entry) => entry.row.key}>
+                    {(entry) => <Slot entry={entry()} />}
+                  </For>
+                </TaggedModelName>
                 <div style={{ height: `${bottomSpace()}px` }} />
               </div>
             </div>

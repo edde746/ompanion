@@ -1,5 +1,6 @@
 // Port of test/sessions/message_mentions_test.dart.
 import { expect, test } from "bun:test";
+import { decodeMessage, type TranscriptItem } from "../../core/store/transcript";
 import {
   type MessageMention,
   messageMentionAmong,
@@ -7,6 +8,7 @@ import {
   messageMentionName,
   messageMentionUrl,
   splitMentions,
+  taggedModelName,
 } from "./message_mentions";
 import { assembleMessage, fileMention } from "./prompt_attachments";
 
@@ -50,6 +52,27 @@ test("text that only resembles a model tag stays text, as omp leaves it", () => 
   for (const message of ['<model agent="x1" name="A"/>', '<model agent="m1" name="A">', "^fake/fake-1 please"]) {
     expect(split(message)).toEqual([message]);
   }
+});
+
+test("a reply's model citation takes the name of the first user message that tagged that pseudonym", () => {
+  const user = (text: string): TranscriptItem =>
+    decodeMessage({ role: "user", timestamp: 1, content: [{ type: "text", text }] })!;
+  const reply: TranscriptItem = decodeMessage({
+    role: "assistant",
+    timestamp: 2,
+    provider: "fake",
+    model: "fake-1",
+    content: [{ type: "text", text: '<model agent="m2" name="Echo"/>' }],
+  })!;
+  const items = [
+    reply,
+    user('Ask <model agent="m14" name="Other"/>'),
+    user('Use <model agent="m4" name="GPT-6.3-Astra"/> instead'),
+    user('Again <model agent="m4" name="Renamed"/>'),
+  ];
+  expect(taggedModelName(items, "m4")).toBe("GPT-6.3-Astra");
+  expect(taggedModelName(items, "m1")).toBeUndefined();
+  expect(taggedModelName(items, "m2")).toBeUndefined();
 });
 
 test("the mentions the app writes for attachments come back as their paths", () => {
