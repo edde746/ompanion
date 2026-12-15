@@ -1,0 +1,1 @@
+ompanion 2.3.2 reconnects at once when you come back to the app and pauses its work in the background. With omp 19.4.2+, a reply that names a model tagged with ^ shows its chip instead of a formula. Opening a turn or turning the phone keeps the chat in place, and SSH sessions send less data. Works with omp 18.3.1 and later; installs omp 19.4.4 on a machine that lacks it.
