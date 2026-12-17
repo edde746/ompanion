@@ -454,14 +454,39 @@ export function TranscriptView(props: TranscriptViewProps) {
     return true;
   }
 
+  /** The width the heights were measured at: another one wraps every row anew. */
+  let measuredWidth = 0;
+  const record = (key: string, measured: number): boolean => {
+    // In layout units (1/64 px), so the observer's and getComputedStyle's numbers for one height agree.
+    const height = Math.round(measured * 64) / 64;
+    if (heights.get(key) === height) return false;
+    heights.set(key, height);
+    extents.measured(key, measuredWidth, height);
+    return true;
+  };
+
   /**
-   * Records the heights of the built rows the observer has not reported yet, before the offsets are read: a row built
-   * in one pass of `settle` and dropped in the next would otherwise leave its estimate in the spacer, and the passes
-   * would flip between the two layouts, writing the offset back and forth.
+   * Measure at the current width even before the first ResizeObserver delivery. During a live replay many updates can
+   * arrive before that delivery. With estimated heights, tall tool outputs push the bottom past the estimated end,
+   * so each pass drops the whole window and the next builds it again.
    */
-  function measureBuilt(): boolean {
-    if (!column || measuredWidth === 0 || column.clientWidth !== measuredWidth) return false;
+  function measureBuilt(resized?: readonly ResizeObserverEntry[]): boolean {
+    const width = column?.clientWidth ?? 0;
+    if (width === 0) return false;
+    if (width !== measuredWidth) {
+      measuredWidth = width;
+      heights.clear();
+    }
     let changed = false;
+    if (resized) {
+      for (const entry of resized) {
+        const element = entry.target as HTMLElement;
+        const key = element.dataset.key;
+        if (key === undefined || !element.isConnected) continue;
+        const height = entry.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height;
+        changed = record(key, height) || changed;
+      }
+    }
     for (const [key, element] of built) {
       if (!heights.has(key)) changed = record(key, Number.parseFloat(getComputedStyle(element).height)) || changed;
     }
@@ -486,7 +511,7 @@ export function TranscriptView(props: TranscriptViewProps) {
    * of the scroll gained (and on iOS stop its momentum); the anchor keeps their place instead, as it does under a
    * held touch. Runs before the browser paints (from effects and ResizeObserver callbacks), so a correction never shows.
    */
-  function settle() {
+  function settle(resized?: readonly ResizeObserverEntry[]) {
     const element = scroller;
     if (!element || !content) return;
     const follow = pinned && !reading() && jumping === undefined;
@@ -496,7 +521,7 @@ export function TranscriptView(props: TranscriptViewProps) {
     const initialSlack = slack;
     for (let pass = 0; pass < 4; pass++) {
       flush();
-      if (measureBuilt()) flush();
+      if (measureBuilt(pass === 0 ? resized : undefined)) flush();
       const row = anchor && built.get(anchor.key);
       let shift = slack - initialSlack;
       if (anchor && row) {
@@ -653,34 +678,7 @@ export function TranscriptView(props: TranscriptViewProps) {
     },
   );
 
-  /** The width the heights were measured at: another one wraps every row anew. */
-  let measuredWidth = 0;
-  const record = (key: string, measured: number): boolean => {
-    // In layout units (1/64 px), so the observer's and getComputedStyle's numbers for one height agree.
-    const height = Math.round(measured * 64) / 64;
-    if (heights.get(key) === height) return false;
-    heights.set(key, height);
-    extents.measured(key, measuredWidth, height);
-    return true;
-  };
-  const measure = new ResizeObserver((records) => {
-    const width = column?.clientWidth ?? 0;
-    let changed = false;
-    if (width !== measuredWidth) {
-      measuredWidth = width;
-      heights.clear();
-      for (const [key, element] of built) changed = record(key, element.getBoundingClientRect().height) || changed;
-    }
-    for (const entry of records) {
-      const element = entry.target as HTMLElement;
-      const key = element.dataset.key;
-      if (key === undefined || !element.isConnected) continue;
-      const height = entry.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height;
-      changed = record(key, height) || changed;
-    }
-    if (changed) setMeasures((value) => value + 1);
-    settle();
-  });
+  const measure = new ResizeObserver(settle);
 
   const roomy = window.matchMedia(roomyQuery);
   extents.bodySize = roomy.matches ? 15 : 14;

@@ -48,9 +48,36 @@ async function pinning({ page }: { page: Page }): Promise<void> {
     await page.waitForSelector(".transcript-row");
     await page.waitForTimeout(1500);
   };
+  // Tall tool cards can push the bottom past the estimated end. Catch the window being torn down and rebuilt
+  // within the first layout: a stream can repeat that work on every update before the first resize notification.
+  await page.addInitScript(() => {
+    if (new URLSearchParams(location.search).get("fixture") !== "tools") return;
+    const observer = new MutationObserver((changes) => {
+      const keys = new Set<string>();
+      let rebuilt = 0;
+      for (const change of changes) {
+        for (const node of change.addedNodes) {
+          if (!(node instanceof HTMLElement) || !node.matches(".transcript-row")) continue;
+          const key = node.dataset.key!;
+          if (keys.has(key)) rebuilt++;
+          keys.add(key);
+        }
+      }
+      if (keys.size === 0) return;
+      observer.disconnect();
+      performance.mark("first-window", { detail: rebuilt });
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
   for (const fixture of ["answer", "messages", "tools&open=1", "long", "todo&open=1"]) {
     await open(`fixture=${fixture}`);
     await expect(`${fixture} opened`, atBottom);
+    if (fixture.startsWith("tools")) {
+      const rebuilt: unknown = await page.evaluate(
+        () => (performance.getEntriesByName("first-window")[0] as PerformanceMark).detail,
+      );
+      if (rebuilt !== 0) throw new Error(`tools: rebuilt ${rebuilt} rows before the first paint`);
+    }
   }
   await open("fixture=answer");
   await page.evaluate(() => {
