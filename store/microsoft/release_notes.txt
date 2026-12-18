@@ -1,5 +1,5 @@
-ompanion 2.3.2 shows the models and attachments a reply cites as chips, keeps the chat in place while you scroll, open turns and resize the window, and sends less over SSH. It works with omp 18.3.1 and later and installs omp 19.4.4 on a machine that lacks it.
+## Fixed
 
-Fixed: with omp 19.4.2 or later, a reply that named a model you tagged with ^ showed MDL4 as a formula on its own line. It now shows the model's chip, and a reply that cites one of your images, videos, pasted texts or secrets shows a chip for it. Opening or closing a turn or a tool line at the bottom of the chat no longer moves it from under the pointer, resizing the window keeps the paragraph you were reading in place, and Jump to latest reaches the bottom even while the chat is still scrolling.
-
-Changed: sessions on SSH machines send less data: the app checks the scripts it uploaded on the machine instead of reading them back, compresses session listings, history and large uploads when the machine has gzip, and sends only what changed in long streaming updates. Streaming replies, long histories, the sidebar and session search repeat less work.
+- With omp 19.8.2 or later, machine settings, roles and providers load again, and the app's internal /ompx commands no longer appear in the chat as prompts
+- Machine settings, roles and providers open for a chat that runs without the companion, using the machine's own settings
+- Opening a conversation with tall tool cards no longer rebuilds the visible rows on every streaming update

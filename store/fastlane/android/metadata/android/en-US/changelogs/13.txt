@@ -1,0 +1,4 @@
+Fixed
+- Works with omp 19.8.2: machine settings, roles and providers load again, and the app's /ompx commands no longer appear in the chat
+- Settings, roles and providers open for chats without the companion
+- Long conversations with tall tool cards open faster
