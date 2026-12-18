@@ -1,526 +1,414 @@
-<script lang="ts">
-  // A replay of the turn behind the store screenshots (store/screenshots/demo/turns.ts, session "hero"):
-  // the prompt, the quiet waiting line, each interim message with its tool call, then the fold into one
-  // summary line and the answer. Everything on screen is a pure function of `clock`, so the page renders
-  // the finished turn without JavaScript, in print and with reduced motion, and plays it otherwise.
-
-  type Tool = { name: string; detail: string; runs: number };
-  type Step = { text: string; tool: Tool };
-
-  const PROMPT =
-    'Add rate limiting to the upload endpoint so one client cannot exhaust the put path, then run the tests.';
-  const STEPS: Step[] = [
-    { text: 'Reading the upload route before touching it.', tool: { name: 'read', detail: 'src/routes/upload.ts', runs: 500 } },
-    { text: 'Planning the change.', tool: { name: 'todo', detail: 'Plan · Implement · Verify', runs: 250 } },
-    {
-      text: 'The route is a buffer-and-store; the limiter belongs in front of the read.',
-      tool: { name: 'todo', detail: 'done · Read the upload route', runs: 250 },
-    },
-    {
-      text: 'Handing three things to subagents: the limiter contract, the README wording and the test names.',
-      tool: { name: 'task', detail: 'contract · docs · tests', runs: 1800 },
-    },
-    {
-      text: 'The contract is clear: a token bucket per client, allowance for the route, tooManyRequests for the answer.',
-      tool: { name: 'todo', detail: 'done · Read the test that pins the limiter', runs: 250 },
-    },
-    { text: 'Adding the limiter module.', tool: { name: 'write', detail: 'src/lib/rate-limit.ts', runs: 600 } },
-    { text: 'The module is in.', tool: { name: 'todo', detail: 'done · Add the rate-limit module', runs: 250 } },
-    {
-      text: 'Wiring the route: one import, and a guard before the body is read.',
-      tool: { name: 'edit', detail: 'src/routes/upload.ts', runs: 500 },
-    },
-    { text: 'The guard is in place.', tool: { name: 'todo', detail: 'done · Wire the upload route', runs: 250 } },
-    { text: 'Module and route are wired; running the suite.', tool: { name: 'bash', detail: 'npm test', runs: 1500 } },
-    { text: 'Green. Writing the summary.', tool: { name: 'todo', detail: 'done · Run the type check and the tests', runs: 250 } },
-  ];
-  const ANSWER = 'Done. The upload route spends a token before it reads the body.';
-  const CHANGES = [
-    ['src/lib/rate-limit.ts', 'token bucket per client, 60 a minute'],
-    ['src/routes/upload.ts', 'allowance() guard, 429 with Retry-After'],
-  ];
-  const CODE = [
-    'const decision = allowance(request);',
-    'if (!decision.allowed) {',
-    '  tooManyRequests(response, decision.retryAfterSeconds);',
-    '  return;',
-    '}',
-  ];
-  const FILES_EDITED = STEPS.filter((step) => step.tool.name === 'write' || step.tool.name === 'edit').length;
-
-  // The app shows the seconds of a wait from the third one on (ui/src/app/screens/chat/transcript/message_rows.tsx).
-  const COUNT_FROM_S = 3;
-  const WAIT_FROM = 300;
-  const THINK_FROM = 4400;
-  const THINK_MS = 900;
-  const TYPE_MS_PER_CHAR = 9;
-  // Matches the .work transition below.
-  const FOLD_MS = 520;
-
-  // The schedule, in ms from the moment the prompt is sent.
-  const schedule = (() => {
-    let t = THINK_FROM + THINK_MS;
-    const steps = STEPS.map((step) => {
-      const at = t;
-      const toolAt = at + 350;
-      const doneAt = toolAt + step.tool.runs;
-      t = doneAt + 250;
-      return { ...step, at, toolAt, doneAt };
-    });
-    const foldAt = t + 300;
-    const answerAt = foldAt + FOLD_MS;
-    const end = answerAt + (2 + CHANGES.length + CODE.length) * 140;
-    return { steps, foldAt, answerAt, end, loop: end + 5000 };
-  })();
-  const WORKED_S = Math.round(schedule.foldAt / 1000);
-
-  let clock = $state(schedule.end);
-  let playing = $state(false);
-  let root: HTMLElement | undefined = $state();
-  let live: HTMLElement | undefined = $state();
-
-  const typed = (text: string, at: number, c: number) =>
-    text.slice(0, Math.max(0, Math.floor((c - at) / TYPE_MS_PER_CHAR)));
-  const stepsAt = (c: number) => schedule.steps.filter((step) => c >= step.at);
-  const answerLinesAt = (c: number) => (c < schedule.answerAt ? 0 : Math.floor((c - schedule.answerAt) / 140) + 1);
-
-  const folded = $derived(clock >= schedule.foldAt);
-  // Changes whenever a row appears: a step's text or its tool call.
-  const rows = $derived(stepsAt(clock).reduce((n, step) => n + (clock >= step.toolAt ? 2 : 1), 0));
-
-  // Keep the newest row in view while the turn streams, and the top once it has folded.
-  $effect(() => {
-    void rows;
-    if (!live) return;
-    live.scrollTo({ top: folded ? 0 : live.scrollHeight, behavior: 'smooth' });
-  });
-
-  $effect(() => {
-    if (!root) return;
-    const target = root;
-    const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
-    let frame = 0;
-    let origin = 0;
-    let visible = false;
-
-    const tick = (now: number) => {
-      if (!origin) origin = now - clock;
-      clock = now - origin;
-      if (clock >= schedule.loop) {
-        origin = now;
-        clock = 0;
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
-      origin = 0;
-    };
-    const update = () => {
-      if (!motion.matches) {
-        stop();
-        playing = false;
-        clock = schedule.end;
-        return;
-      }
-      const run = visible && !document.hidden;
-      if (run && !frame) {
-        // A replay that was showing the finished turn starts over from the prompt.
-        if (clock >= schedule.end) clock = 0;
-        playing = true;
-        frame = requestAnimationFrame(tick);
-      } else if (!run && frame) {
-        stop();
-      }
-    };
-
-    const seen = new IntersectionObserver(
-      ([entry]) => {
-        visible = entry.isIntersecting;
-        update();
-      },
-      { threshold: 0.35 },
-    );
-    seen.observe(target);
-    document.addEventListener('visibilitychange', update);
-    motion.addEventListener('change', update);
-    return () => {
-      stop();
-      seen.disconnect();
-      document.removeEventListener('visibilitychange', update);
-      motion.removeEventListener('change', update);
-    };
-  });
-</script>
-
-{#snippet transcript(c: number)}
-  <p class="prompt">{PROMPT}</p>
-
-  {#if c >= WAIT_FROM && c < THINK_FROM}
-    {@const waited = Math.floor((c - WAIT_FROM) / 1000)}
-    <p class="waiting">
-      <span class="cell"></span>{waited < COUNT_FROM_S ? 'Waiting for a reply' : `Waiting for a reply · ${waited}s`}
-    </p>
-  {/if}
-
-  {#if c >= schedule.foldAt}
-    <p class="summary">
-      <span class="facts"
-        >Worked for {WORKED_S}s <span>·</span> {STEPS.length} tool calls <span>·</span> {FILES_EDITED} files edited</span
-      >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
-        ><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" /></svg
-      >
-    </p>
-  {/if}
-
-  <!-- The work rows go once their fold has played, so the finished turn reads as it does in the app. -->
-  {#if c >= THINK_FROM && c < schedule.foldAt + FOLD_MS}
-    <div class="work" class:folded={c >= schedule.foldAt}>
-      <div class="work-inner">
-        <p class="thought">{c < THINK_FROM + THINK_MS ? 'Thinking…' : 'Thought for 1s'}</p>
-        {#each stepsAt(c) as step (step.at)}
-          <p class="text">{typed(step.text, step.at, c)}</p>
-          {#if c >= step.toolAt}
-            <p class="tool">
-              <span class="status" class:done={c >= step.doneAt}></span>
-              <span class="name">{step.tool.name}</span>
-              <span class="detail">{step.tool.detail}</span>
-            </p>
-          {/if}
-        {/each}
-      </div>
-    </div>
-  {/if}
-
-  {#if answerLinesAt(c) > 0}
-    {@const lines = answerLinesAt(c)}
-    <p class="text">{ANSWER}</p>
-    {#if lines > 1}
-      <dl class="changes">
-        {#each CHANGES.slice(0, lines - 1) as [file, change] (file)}
-          <div><dt>{file}</dt><dd>{change}</dd></div>
-        {/each}
-      </dl>
-    {/if}
-    {#if lines > 1 + CHANGES.length}
-      <pre class="code">{CODE.slice(0, lines - 1 - CHANGES.length).join('\n')}</pre>
-    {/if}
-  {/if}
+{#snippet chevron()}
+  <svg class="chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="m4 6 4 4 4-4" />
+  </svg>
 {/snippet}
 
-<figure class="replay" bind:this={root}>
-  <figcaption class="bar">
-    <span class="mono-label">~/code/api-server · dev-box</span>
-    <span class="mono-label state" class:working={playing && !folded}>
-      <span class="dot" aria-hidden="true"></span>{playing && !folded ? 'Working' : 'Done'}
-    </span>
+<figure>
+  <figcaption>
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m15 4-8 8 8 8" />
+    </svg>
+    <div class="title">
+      <strong>Upload rate limit</strong>
+      <code><span>~/code/</span>api-server · dev-box</code>
+    </div>
+    <svg width="58" height="22" viewBox="0 0 58 22" aria-hidden="true">
+      <path d="M8 5v.1M8 11v.1M8 17v.1" stroke-width="2.6" />
+      <path d="M35 3.5h19v15H35zM48 4v14m0-10h6m-6 6h6" />
+    </svg>
   </figcaption>
 
-  <div class="panel">
-    <!-- The finished turn: the static state, and the box the replay plays inside. -->
-    <div class="layer final" class:ghost={playing}>{@render transcript(schedule.end)}</div>
-    {#if playing}
-      <div class="layer live" bind:this={live} aria-hidden="true">{@render transcript(clock)}</div>
-    {/if}
+  <p class="prompt">Limit each client to 60 uploads a minute and run the tests.</p>
+
+  <details open>
+    <summary>Worked for 8s · 3 tool calls · 1 file edited {@render chevron()}</summary>
+    <details class="tool" name="session-tool">
+      <summary>
+        <code>read</code>
+        <code class="file">src/routes/upload.ts</code>
+        <span>3 lines</span>
+        {@render chevron()}
+      </summary>
+      <code class="output">
+        <span><i>18</i><b>if</b> (!limit.allowed) {'{'}</span>
+        <span><i>19</i>  <b>return</b> deny(res, 429);</span>
+        <span><i>20</i>{'}'}</span>
+      </code>
+    </details>
+
+    <details class="tool" name="session-tool" open>
+      <summary>
+        <code>edit</code>
+        <code class="file">src/lib/rate-limit.ts</code>
+        <span>+1 −1</span>
+        {@render chevron()}
+      </summary>
+      <code class="output">
+        <span><i>7</i>const windowMs = 60_000;</span>
+        <span class="removed"><i>8</i>const perMinute = <mark>120</mark>;</span>
+        <span class="added"><i></i>const perMinute = <mark>60</mark>;</span>
+      </code>
+    </details>
+
+    <details class="tool" name="session-tool">
+      <summary>
+        <code>bash</code>
+        <code>$ npm test</code>
+        <span>0.4 s</span>
+        {@render chevron()}
+      </summary>
+      <code class="output tests">
+        <span>upload.test.ts</span>
+        <span>  ✓ accepts 60 requests</span>
+        <span>  ✓ rejects the 61st with 429</span>
+      </code>
+    </details>
+  </details>
+
+  <div class="answer">
+    <p>The 61st upload now returns <code>429</code>. Both tests passed.</p>
+    <div class="facts">
+      Fast <span>·</span> 7.4K in <span>·</span> 96 out <span>·</span> 8.4 s
+      <svg width="52" height="16" viewBox="0 0 52 16" aria-hidden="true">
+        <path d="M8 3a5.5 5.5 0 1 1-3.8 1.5M10 1 8 3l2 2M40 1h9v11h-9zM37 4v11h9" />
+      </svg>
+    </div>
   </div>
 
   <div class="composer" aria-hidden="true">
-    <span>Message omp</span>
-    <span class="send"
-      ><svg viewBox="0 0 16 16" width="14" height="14"
-        ><path d="M8 13V3M4 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" /></svg
-      ></span
-    >
+    Message omp
+    <div class="toolbar">
+      <svg width="17" height="17" viewBox="0 0 20 20">
+        <path d="m8 4 1.8 6.2L16 12l-6.2 1.8L8 20l-1.8-6.2L0 12l6.2-1.8ZM15 1v6m-3-3h6" />
+      </svg>
+      Fast {@render chevron()}
+      <svg width="17" height="17" viewBox="0 0 20 20">
+        <path d="M10 4a3 3 0 0 0-6 0C2 4 1 7 3 9c-3 2-1 6 1 6a3 3 0 0 0 6 1V4a3 3 0 0 1 6 0
+          c2 0 3 3 1 5 3 2 1 6-1 6a3 3 0 0 1-6 1M4 4l1 2m11-2-1 2M4 15l2-2m10 2-2-2M7 9h6" />
+      </svg>
+      Off {@render chevron()}
+      <svg width="14" height="14" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="#333" />
+        <circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="6 94" transform="rotate(-90 8 8)" />
+      </svg>
+      6%
+      <svg class="attach" width="19" height="19" viewBox="0 0 20 20">
+        <path d="M15 6v7a5 5 0 0 1-10 0V5a3.5 3.5 0 0 1 7 0v8a1.75 1.75 0 0 1-3.5 0V6" />
+      </svg>
+      <svg class="send" width="36" height="36" viewBox="0 0 36 36">
+        <path d="M18 25V11m-6 6 6-6 6 6" />
+      </svg>
+    </div>
   </div>
 </figure>
 
 <style>
-  .replay {
+  figure {
     display: flex;
+    flex-direction: column;
+    min-height: 32rem;
+    gap: 0.75rem;
+    padding: 1rem 0.875rem 0.875rem;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+
+  svg {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .toolbar circle {
+    stroke-width: 3;
+    stroke-linecap: butt;
+  }
+
+  code {
+    font-family: var(--font-mono);
+  }
+
+  figcaption,
+  summary,
+  .facts,
+  .toolbar {
+    display: flex;
+    align-items: center;
+  }
+
+  figcaption {
+    gap: 0.75rem;
+    margin-bottom: 0.625rem;
+    font-size: 0.875rem;
+  }
+
+  .title {
     min-width: 0;
     flex: 1;
-    container-type: inline-size;
-    flex-direction: column;
-    border-radius: 14px;
-    background: #000000;
-    overflow: hidden;
   }
 
-  .bar {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.8rem 1.1rem;
-    background: #070707;
-  }
-
-  .bar .mono-label {
+  .title code,
+  summary code + code {
+    display: block;
     overflow: hidden;
-    font-size: 0.625rem;
-    text-overflow: ellipsis;
     white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
-  .state {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .dot {
-    width: 6px;
-    height: 6px;
-    background: var(--color-emerald);
-  }
-
-  .working .dot {
-    background: var(--color-lime);
-    animation: blink 1s steps(2, jump-none) infinite;
-  }
-
-  .panel {
-    position: relative;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    font-size: 0.875rem;
-    line-height: 1.5;
-  }
-
-  .composer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 0 0.75rem 0.75rem;
-    border-radius: 14px;
-    padding: 0.55rem 0.55rem 0.55rem 0.9rem;
-    background: var(--color-surface-container);
+  .title code {
     color: var(--color-text-muted);
-    font-size: 0.8125rem;
-  }
-
-  .send {
-    display: grid;
-    width: 1.75rem;
-    height: 1.75rem;
-    place-items: center;
-    border-radius: var(--radius-full);
-    background: var(--color-text);
-    color: #000000;
-  }
-
-  .layer {
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-    padding: 1.1rem 1.1rem 1.4rem;
-  }
-
-  .layer > *,
-  .work-inner > * {
-    flex-shrink: 0;
-  }
-
-  /* Still read by assistive technology while the replay plays over it. */
-  .ghost {
-    opacity: 0;
-  }
-
-  /* The replay plays over the finished turn, in the same box, and scrolls as rows arrive. */
-  .live {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(180deg, transparent, #000 1.5rem);
-    mask-image: linear-gradient(180deg, transparent, #000 1.5rem);
+    font-size: 0.6875rem;
   }
 
   .prompt {
     align-self: flex-end;
     max-width: 88%;
-    border-radius: 14px;
-    padding: 0.7rem 0.9rem;
-    background: var(--color-surface-high);
+    border-radius: 12px;
+    padding: 0.75rem 1rem;
+    background: #1a1a1a;
     text-wrap: pretty;
   }
 
-  .waiting,
-  .summary,
-  .thought {
-    color: var(--color-text-muted);
-    font-size: 0.8125rem;
-  }
-
-  .waiting {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  .cell {
-    width: 6px;
-    height: 6px;
-    background: var(--color-lime);
-    animation: blink 1s steps(2, jump-none) infinite;
-  }
-
-  .thought {
-    font-style: italic;
-  }
-
-  /* One line, as in the app: the facts shorten, the chevron stays. */
-  .summary {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-  }
-
+  summary,
   .facts {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .facts span {
-    margin-inline: 0.3rem;
-    opacity: 0.6;
-  }
-
-  .summary svg {
-    flex-shrink: 0;
-  }
-
-  /* The fold: the work rows collapse to nothing under the summary line. */
-  .work {
-    display: grid;
-    grid-template-rows: 1fr;
-    transition:
-      grid-template-rows 520ms var(--ease-standard),
-      opacity 320ms var(--ease-standard);
-  }
-
-  /* Folded, the rows take no room; the negative margin takes back the gap they would leave. */
-  .work.folded {
-    grid-template-rows: 0fr;
-    margin-top: -0.7rem;
-    opacity: 0;
-  }
-
-  .work-inner {
-    display: flex;
-    min-height: 0;
-    flex-direction: column;
-    gap: 0.7rem;
-    overflow: hidden;
-  }
-
-  .text {
-    color: var(--color-text);
-    text-wrap: pretty;
-  }
-
-  .tool {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 0.6rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-  }
-
-  .status {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    background: var(--color-lime);
-    animation: blink 0.5s steps(2, jump-none) infinite;
-  }
-
-  .status.done {
-    background: var(--color-emerald);
-    animation: none;
-  }
-
-  .name {
-    font-weight: 600;
-  }
-
-  .detail {
-    overflow: hidden;
+    gap: 0.5rem;
     color: var(--color-text-muted);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .changes {
-    display: grid;
-    border-radius: 10px;
-    background: var(--color-surface);
-    overflow: hidden;
     font-size: 0.8125rem;
   }
 
-  .changes div {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.15rem 0.75rem;
-    padding: 0.5rem 0.75rem;
+  summary {
+    list-style: none;
+    cursor: pointer;
+    border-radius: 4px;
   }
 
-  @container (min-width: 30rem) {
-    .changes div {
-      grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
-    }
+  summary::-webkit-details-marker {
+    display: none;
   }
 
-  .changes div + div {
-    background: var(--color-surface-container);
-  }
-
-  dt {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  dd {
-    color: var(--color-text-muted);
-  }
-
-  .code {
-    margin: 0;
-    border-radius: 10px;
-    padding: 0.75rem;
-    background: var(--color-surface);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  summary:hover,
+  summary:focus-visible {
     color: var(--color-text);
-    font-family: var(--font-mono);
+  }
+
+  details[open] > summary .chevron {
+    rotate: 180deg;
+  }
+
+  .tool summary {
+    min-height: 2.125rem;
+    padding-inline: 0.25rem;
     font-size: 0.75rem;
+  }
+
+  .tool summary::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #87c99c;
+  }
+
+  .tool summary code:first-child {
+    color: var(--color-text);
+    font-weight: 700;
+  }
+
+  .file {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .tool summary span {
+    flex: none;
+    margin-left: auto;
+  }
+
+  .output {
+    display: block;
+    margin-left: 1.375rem;
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: 0.8125rem;
     line-height: 1.6;
   }
 
-  @keyframes blink {
-    to {
-      opacity: 0.25;
+  .output b {
+    font-weight: inherit;
+    color: #da86f5;
+  }
+
+  .output span {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .output i {
+    display: inline-block;
+    width: 3.75ch;
+    margin-right: 1ch;
+    font-style: normal;
+    text-align: right;
+    color: #999;
+  }
+
+  .output i::after {
+    content: '  ';
+  }
+
+  .removed {
+    background: #301415;
+  }
+
+  .removed i::after {
+    content: ' −';
+    color: #f59a9a;
+  }
+
+  .added {
+    background: #10291b;
+  }
+
+  .added i::after {
+    content: ' +';
+    color: #8ad2a5;
+  }
+
+  mark {
+    background: #793334;
+    color: inherit;
+  }
+
+  .added mark {
+    background: #235a39;
+  }
+
+  .tests {
+    color: #8ad2a5;
+  }
+
+  .answer {
+    margin-bottom: 0.5rem;
+  }
+
+  .answer code {
+    border-radius: 3px;
+    padding: 0.0625rem 0.25rem;
+    background: #202020;
+    font-size: 0.9em;
+  }
+
+  .facts {
+    margin-top: 0.5rem;
+  }
+
+  .facts span {
+    opacity: 0.6;
+  }
+
+  .composer {
+    margin-top: auto;
+    border-radius: 12px;
+    padding: 0.75rem 0.5rem 0.5rem 0.75rem;
+    color: var(--color-text-muted);
+    background: var(--color-surface-container);
+    font-size: 0.875rem;
+  }
+
+  .toolbar {
+    gap: 0.375rem;
+  }
+
+  .toolbar .chevron {
+    margin-right: 0.375rem;
+  }
+
+  .attach {
+    margin-inline: auto 0.5rem;
+  }
+
+  .send {
+    border-radius: 50%;
+    color: black;
+    background: var(--color-text);
+  }
+
+  @media (max-width: 26rem) {
+    figure {
+      padding-inline: 0.75rem;
+      font-size: 0.875rem;
+    }
+
+    .output,
+    .facts,
+    summary {
+      font-size: 0.75rem;
+    }
+
+    .tool summary,
+    .facts,
+    .toolbar {
+      gap: 0.25rem;
+    }
+
+    .toolbar .chevron {
+      margin-right: 0;
+    }
+  }
+
+  @media (max-width: 22rem) {
+    .title span {
+      display: none;
+    }
+  }
+
+  /* Selecting the tour item starts a single pass. No timer or hidden copy of the chat. */
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .tool,
+    .answer {
+      animation: arrive 300ms var(--ease-standard) backwards;
+    }
+
+    .tool:nth-of-type(2) {
+      animation-delay: 400ms;
+    }
+
+    .tool:nth-of-type(3) {
+      animation-delay: 950ms;
+    }
+
+    .answer {
+      animation-delay: 1.35s;
+    }
+
+    figure:focus-within .tool,
+    figure:focus-within .answer {
+      animation: none;
+    }
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      translate: 0 0.375rem;
     }
   }
 
   @media print {
-    .replay,
-    .bar,
-    .code,
-    .changes {
-      background: #ffffff;
-    }
-
-    .live {
-      display: none;
+    figure,
+    .prompt,
+    .added,
+    .removed,
+    mark,
+    .added mark,
+    .answer code {
+      background: white;
     }
   }
 </style>

@@ -14,7 +14,7 @@
 <article class="policy">
   <div class="column">
     <a class="back-link" href="/">
-      <Logo size={22} />
+      <Logo size={18} />
       <span class="mono-label">Back to ompanion</span>
     </a>
 
@@ -313,11 +313,14 @@
   }
 
   .updated {
+    color: var(--color-lime);
     margin-top: 1rem;
   }
 
   .prose {
     margin-top: clamp(2rem, 5vw, 3rem);
+    border-top: 1px solid var(--tile-line);
+    padding-top: 2rem;
     color: var(--color-text-muted);
     font-size: 1rem;
     line-height: 1.75;
@@ -360,7 +363,7 @@
     margin-top: 0.68em;
     width: 5px;
     height: 5px;
-    background: var(--color-text-muted);
+    background: var(--color-lime);
   }
 
   .prose a {

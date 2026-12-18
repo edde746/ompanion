@@ -6,7 +6,7 @@
 <footer class="site-footer">
   <div class="footer-inner">
     <div class="footer-brand">
-      <Logo size={24} />
+      <Logo size={20} />
       <span>ompanion</span>
     </div>
 
@@ -26,7 +26,7 @@
   .site-footer {
     width: min(100%, var(--page-width));
     margin-inline: auto;
-    padding: clamp(4rem, 9vw, 7rem) var(--page-gutter) clamp(2.5rem, 5vw, 3.5rem);
+    padding: 0 var(--page-gutter) clamp(2.5rem, 5vw, 3.5rem);
   }
 
   .footer-inner {
@@ -35,6 +35,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+    border-top: 1px solid var(--tile-line);
+    padding-top: 2rem;
   }
 
   .footer-brand {
@@ -49,7 +51,7 @@
   nav {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem 1.25rem;
+    gap: 0.5rem clamp(0.75rem, 3.75vw, 1.25rem);
   }
 
   nav a {

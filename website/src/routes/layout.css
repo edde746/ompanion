@@ -1,31 +1,25 @@
 :root {
   color-scheme: dark;
 
-  /* The app's OLED-black dark theme; tokens from docs/design.md. */
-  --color-bg: #000000;
-  --color-surface: #0b0b0b;
+  --color-bg: #030608;
+  --color-surface: #0b0f10;
   --color-surface-container: #121212;
-  --color-surface-high: #1a1a1a;
-  --color-surface-highest: #262626;
-  --color-text: #ededed;
-  --color-text-muted: #8f8f8f;
-  /* The glyph's gradient stops. Lime is the one accent colour of the page: a single phrase, a live
-     dot, a cursor. The gradient between the two exists only in the glyph and in the dithered art. */
+  --color-surface-high: #111719;
+  --color-surface-highest: #303738;
+  --color-text: #f5f7f6;
+  --color-text-muted: #a4afaf;
   --color-lime: #c4f042;
-  --color-emerald: #22c55e;
-  /* The far end of the dither ramp, where the art dissolves into black. */
-  --color-deep: #0e4a25;
+  --color-emerald: #45d389;
 
   --radius: 10px;
-  --radius-tile: 20px;
+  --radius-tile: 16px;
   --radius-full: 999px;
 
-  --tile-bg: #0b0b0b;
-  --tile-line: #171717;
+  --tile-bg: var(--color-surface);
+  --tile-line: #22292a;
   --tile-pad: clamp(1.25rem, 2.4vw, 2rem);
-  --tile-gap: clamp(0.75rem, 1.4vw, 1rem);
 
-  --page-width: 72rem;
+  --page-width: 76rem;
   --page-gutter: clamp(1rem, 4vw, 2rem);
   /* Clears the sticky header when a link jumps to a section. */
   --anchor-offset: 4.5rem;
@@ -38,7 +32,7 @@
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
 
   /* Type roles, shared with the store images: display, section, tile, body, micro-label. */
-  --type-display: clamp(2.5rem, 1.1rem + 5.2vw, 4.75rem);
+  --type-display: clamp(1.875rem, 9.6vw, 5.25rem);
   --type-section: clamp(2rem, 1.3rem + 2.6vw, 3.25rem);
   --type-tile: clamp(1.25rem, 1.05rem + 0.6vw, 1.5rem);
 }
@@ -169,24 +163,6 @@ ol {
   padding: clamp(3.5rem, 8vw, 6.5rem) var(--page-gutter) 0;
 }
 
-.section-head {
-  display: grid;
-  gap: 1rem;
-  max-width: 44rem;
-  margin-bottom: clamp(2rem, 4vw, 3rem);
-}
-
-.section-head h2 {
-  font-size: var(--type-section);
-}
-
-.section-head p:last-child {
-  color: var(--color-text-muted);
-  font-size: 1.0625rem;
-  line-height: 1.65;
-  text-wrap: pretty;
-}
-
 .bar {
   display: inline-flex;
   min-height: 44px;
@@ -206,16 +182,17 @@ ol {
 
 .bar-primary {
   color: #000000;
-  background: var(--color-text);
+  background: var(--color-lime);
 }
 
 .bar-primary:hover,
 .bar-primary:focus-visible {
-  background: #ffffff;
+  background: #d7ff70;
 }
 
 .bar-secondary {
   color: var(--color-text);
+  border: 1px solid var(--color-surface-highest);
   background: var(--color-surface-high);
 }
 
@@ -258,6 +235,7 @@ ol {
     --color-bg: #ffffff;
     --color-text: #000000;
     --color-text-muted: #333333;
+    --color-lime: #26471a;
     --color-surface: #ffffff;
     --color-surface-container: #f2f2f2;
     --color-surface-high: #eeeeee;
