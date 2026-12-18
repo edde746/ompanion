@@ -1,7 +1,7 @@
 // What the configuration pages' tests fake, as test/config/fake_machine.dart does: a machine's files in memory, an omp
 // that answers every command and each companion call through a reply function, and the parts of SessionsProvider the
 // pages use.
-import { CompanionClient } from "../core/companion/companion_client";
+import { CompanionClient, type CompanionHello } from "../core/companion/companion_client";
 import { hostProbe, type HostProbe } from "../core/host/probe";
 import { asJsonObject } from "../core/rpc/json_fields";
 import type { RpcModel } from "../core/rpc/results";
@@ -61,7 +61,7 @@ export class FakeSession implements LiveSession {
   readonly linkState: LinkState = { kind: "LinkLive" };
   readonly linkStates: EventStream<LinkState> = EventStream.empty();
   readonly loadEarlier = undefined;
-  readonly companionHello = undefined;
+  readonly companionHello: CompanionHello | undefined;
   readonly omp: FakeOmp;
   readonly rpc: RpcClient;
   readonly companion: CompanionClient;
@@ -71,7 +71,10 @@ export class FakeSession implements LiveSession {
   readonly runId: string;
   detached = false;
 
-  constructor(options: { cwd?: string; runId?: string; reply?: CompanionReply } = {}) {
+  constructor(options: { cwd?: string; runId?: string; reply?: CompanionReply; withCompanion?: boolean } = {}) {
+    if (options.withCompanion ?? true) {
+      this.companionHello = { companionVersion: "test", ompVersion: "test", channel: "output", verbs: [], events: [] };
+    }
     this.cwd = options.cwd ?? "/home/u";
     this.runId = options.runId ?? "control";
     this.omp = new FakeOmp(

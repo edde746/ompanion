@@ -61,6 +61,12 @@ export class ConfigTarget {
     return this.sessions.machineOf(session)?.id === this.machine.id ? session : undefined;
   }
 
+  /** A chat started without the companion still supplies a cwd, but cannot serve project settings. */
+  companionProject(): LiveSession | undefined {
+    const project = this.projectSession();
+    return project?.companionHello === undefined ? undefined : project;
+  }
+
   get isThisComputer(): boolean {
     return this.machine.kind === "LocalMachine";
   }

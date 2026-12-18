@@ -8,7 +8,6 @@ import {
 import {
 	consumeLoopLimitIteration,
 	createLoopLimitRuntime,
-	describeLoopLimit,
 	describeLoopLimitRuntime,
 	isLoopDurationExpired,
 	isLoopLimitExhausted,
@@ -382,6 +381,16 @@ export function installLoopMode(session: AgentSession): void {
 				return;
 		}
 	});
+}
+
+// Newer omp releases no longer export describeLoopLimit. A missing named import prevents even /ompx from loading.
+function describeLoopLimit(limit: LoopLimitConfig): string {
+	const quantity = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+	if (limit.kind === "iterations") return quantity(limit.iterations, "iteration");
+	const seconds = limit.durationMs / 1000;
+	if (seconds % 3600 === 0) return quantity(seconds / 3600, "hour");
+	if (seconds % 60 === 0) return quantity(seconds / 60, "minute");
+	return quantity(seconds, "second");
 }
 
 function enabledNotice(parsed: ParsedLoopArgs): string {

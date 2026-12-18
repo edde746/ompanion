@@ -98,6 +98,17 @@ describe.skipIf(!windowsHostConfigured)("detached runs on this Windows computer 
     tools = { bun: probe.bunPath!, log: uploaded.log, follow: uploaded.follow };
   }, 120_000);
 
+  test("machine settings load through the control process without starting a chat turn", async () => {
+    await fake.reset();
+    const control = await runtime("device-a").control();
+    const schema = asJsonObject(await control.companion.call("settings.schema"), "schema");
+    expect(schema["settings"]).toContainEqual(expect.objectContaining({ path: "speech.enabled" }));
+    const result = await control.companion.call("settings.get", { paths: ["speech.enabled"] });
+    expect(result).toMatchObject({ settings: [{ path: "speech.enabled", value: false, provenance: "overlay" }] });
+    expect(prompts(control.view)).toEqual([]);
+    expect(await fake.requests()).toEqual([]);
+  }, 120_000);
+
   test("a session gets its reply, a second device attaches and prompts, a reattach replays both, stop ends omp", async () => {
     await fake.enqueue([
       { steps: [{ text: "Hello" }, { delayMs: 300 }, { text: " from Windows." }] },

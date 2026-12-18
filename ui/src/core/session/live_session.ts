@@ -44,12 +44,12 @@ export interface LiveSession {
    */
   readonly rpc: RpcClient;
 
-  /** Companion client of the current connection; same lifetime rules as [rpc]. */
+  /** Companion client of the current connection. Throws if the companion did not answer `hello`. */
   readonly companion: CompanionClient;
 
   /**
-   * The companion's `hello` from the first attach: its version, verbs and events. Undefined when the process has no
-   * companion; then every [companion] call would reach the model as a prompt, so never make one.
+   * The companion's version, verbs and events. Undefined without a successful handshake or after omp removes
+   * the extension command; then [companion] is unavailable.
    */
   readonly companionHello: CompanionHello | undefined;
 

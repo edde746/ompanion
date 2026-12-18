@@ -81,7 +81,7 @@ export class SettingsPageState {
         this.schema() ??
         settingsSchemaFromJson(asJsonObject(await control.companion.call("settings.schema"), "settings.schema"));
       if (!current()) return;
-      const project = this.target.projectSession();
+      const project = this.target.companionProject();
       let scope = this.scope();
       if (scope === "project" && project === undefined) {
         scope = "global";
@@ -150,7 +150,7 @@ export class SettingsPageState {
       this.globalSignal[1](undefined);
       this.globalErrorSignal[1](error);
     }
-    const session = target.projectSession();
+    const session = target.companionProject();
     if (this.scope() !== "project" || session === undefined) {
       this.projectSignal[1](undefined);
       this.projectPathSignal[1](undefined);

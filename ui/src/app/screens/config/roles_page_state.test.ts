@@ -44,6 +44,18 @@ test("closing the page before the control process answers leaves no listener beh
   expect(state.roles()).toBeUndefined();
 });
 
+test("roles load from the control process instead of prompting a chat without the companion", async () => {
+  const sessions = new FakeSessions();
+  sessions.activeSession = await new FakeSession({ runId: "chat", withCompanion: false }).attach();
+  sessions.onControl = () => new FakeSession({ reply: (verb) => (verb === "roles.get" ? roles : undefined) }).attach();
+  const state = pageState(sessions);
+  await state.load();
+  flush();
+  expect(state.error()).toBeUndefined();
+  expect(state.roles()?.roles.length).toBeGreaterThan(0);
+  state.dispose();
+});
+
 test("roles.changed of the page's source replaces the roles", async () => {
   const control = await new FakeSession({
     reply: (verb) => (verb === "roles.get" ? { storage: "global", roles: [] } : undefined),

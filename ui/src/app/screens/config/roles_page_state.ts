@@ -34,7 +34,7 @@ export class RolesPageState {
    * project layer.
    */
   private async source(): Promise<LiveSession> {
-    return this.target.projectSession() ?? (await this.target.control());
+    return this.target.companionProject() ?? (await this.target.control());
   }
 
   async load(): Promise<void> {
@@ -73,7 +73,7 @@ export class RolesPageState {
   async set(role: ModelRole, model: string | undefined, options: { project: boolean }): Promise<void> {
     this.busySignal[1]((busy) => new Set([...busy, role.role]));
     try {
-      const project = this.target.projectSession();
+      const project = this.target.companionProject();
       if (options.project && project === undefined) throw new Error("no project session");
       const session = options.project && project !== undefined ? project : await this.target.control();
       const result = await session.companion.call("roles.set", {

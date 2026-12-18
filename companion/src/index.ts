@@ -72,7 +72,12 @@ async function bindMain(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> 
 		if (intents && !intents.isConfigured(session.settings)) {
 			intents.pinDefault(session.settings);
 			session.agent.intentTracing = intents.get(session.settings) === true;
-			await session.refreshBaseSystemPrompt();
+			// Newer omp schedules prompt changes around the model's prompt cache.
+			if ("proposeHeadRefresh" in session && typeof session.proposeHeadRefresh === "function") {
+				await session.proposeHeadRefresh();
+			} else {
+				await session.refreshBaseSystemPrompt();
+			}
 		}
 	}
 	watchCore(session);

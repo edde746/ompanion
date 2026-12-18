@@ -33,6 +33,10 @@ page is shown above its reply and not to describe what the page already says. Co
 {"id":"<rpcId>","type":"prompt","message":"/ompx {\"callId\":\"<callId>\",\"verb\":\"<verb>\",\"args\":{}}"}
 ```
 
+- The app checks that `get_available_commands` lists `ompx` as an extension command before the handshake.
+  Without a successful `hello`, or if the command disappears, it sends no further calls: omp would treat an
+  unknown command as a chat prompt. Machine settings, roles and providers use the machine's control process
+  without project options when the active chat has no companion.
 - The argument is one line of JSON: `{callId, verb, args}`. `args` is always an object (`{}` when empty).
 - `callId` is unique across devices: `<deviceId>:<counter>`.
 - Extension commands run before the agent, even while it streams, and add nothing to the transcript.

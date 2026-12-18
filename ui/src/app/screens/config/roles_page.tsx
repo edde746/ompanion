@@ -26,7 +26,7 @@ export function RolesPage(props: { readonly target: ConfigTarget }) {
     void state.load();
     return () => state.dispose();
   });
-  const project = () => props.target.projectSession();
+  const project = () => props.target.companionProject();
 
   const assign = async (role: ModelRole, options: { project: boolean }) => {
     let models: RpcModel[] = [];

@@ -39,7 +39,7 @@ export function SettingsPage(props: { readonly target: ConfigTarget }) {
     void state.load();
     return () => state.dispose();
   });
-  const project = () => props.target.projectSession();
+  const project = () => props.target.companionProject();
   const tab = () => state.tab() ?? advancedTab;
   const sections = createMemo(() => {
     const schema = state.schema();

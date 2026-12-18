@@ -306,6 +306,7 @@ export class RunSession implements LiveSession {
 
   get companion(): CompanionClient {
     if (this.currentCompanion === undefined) throw new Error(`session ${this.runId} was never attached`);
+    if (this.hello === undefined) throw new Error("omp did not load the ompanion companion extension");
     return this.currentCompanion;
   }
 
@@ -485,7 +486,7 @@ export class RunSession implements LiveSession {
       commands = await commandsReply;
       // An unknown slash command reaches the model as a prompt, so the companion is only called once registered.
       withCompanion = objects(asJsonObject(commands, "get_available_commands result"), "commands").some(
-        (command) => command["name"] === "ompx",
+        (command) => command["name"] === "ompx" && command["source"] === "extension",
       );
     }
     const helloCall = withCompanion && fresh ? soft(companion.hello()) : undefined;
@@ -946,6 +947,12 @@ export class RunSession implements LiveSession {
 
   private setView(view: SessionView): void {
     if (view === this.currentView) return;
+    // A command reload can remove the extension after the handshake. Never send its calls as ordinary prompts.
+    if (this.hello !== undefined && view.commands !== this.currentView.commands) {
+      if (!view.commands.some((command) => command.name === "ompx" && command.source === "extension")) {
+        this.hello = undefined;
+      }
+    }
     this.currentView = view;
     if (!this.viewEmitter.closed) this.viewEmitter.add(view);
   }

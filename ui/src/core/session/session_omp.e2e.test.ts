@@ -302,8 +302,11 @@ test("the control session serves companion settings", async () => {
   const control = await machineRuntime.control();
   expect(control.runId).toBe("control");
   expect(control.sessionPath).toBeUndefined();
+  const schema = asJsonObject(await control.companion.call("settings.schema"), "schema");
+  expect(schema["settings"]).toContainEqual(expect.objectContaining({ path: "speech.enabled" }));
   const result = asJsonObject(await control.companion.call("settings.get", { paths: ["speech.enabled"] }), "result");
   expect(result["settings"]).toEqual([{ path: "speech.enabled", value: false, provenance: "overlay" }]);
+  expect(await fake.requests()).toEqual([]);
   expect(await machineRuntime.control()).toBe(control);
 });
 

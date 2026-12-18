@@ -79,7 +79,7 @@ export function AccountsPage(props: { readonly target: ConfigTarget }) {
     );
   });
   const subtitle = () => {
-    const project = props.target.projectSession();
+    const project = props.target.companionProject();
     return project === undefined
       ? t.config.accounts.machineWide
       : t.config.accounts.sessionView({ path: props.target.shownPath(project.cwd) });
@@ -92,7 +92,7 @@ export function AccountsPage(props: { readonly target: ConfigTarget }) {
     setError(undefined);
     try {
       const control = await props.target.control();
-      const source = props.target.projectSession() ?? control;
+      const source = props.target.companionProject() ?? control;
       const state = accountsStateFromJson(asJsonObject(await source.companion.call("accounts.list"), "accounts.list"));
       const providers = await control.rpc.getLoginProviders();
       if (disposed) return;
@@ -167,7 +167,7 @@ export function AccountsPage(props: { readonly target: ConfigTarget }) {
   };
 
   const pin = async (credential: StoredCredential) => {
-    const session = props.target.projectSession();
+    const session = props.target.companionProject();
     if (session === undefined) return;
     await runReporting(
       async () => {
@@ -206,7 +206,7 @@ export function AccountsPage(props: { readonly target: ConfigTarget }) {
                   row={row()}
                   open={open() === row().id}
                   remote={!props.target.isThisComputer}
-                  canPin={props.target.projectSession() !== undefined}
+                  canPin={props.target.companionProject() !== undefined}
                   onToggle={() => setOpen(open() === row().id ? undefined : row().id)}
                   onSignIn={() => void signIn(row())}
                   onSaveKey={(key) => setKey(row().id, row().name, key)}

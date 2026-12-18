@@ -712,6 +712,26 @@ test("a channel that fails to close leaves a notice, and the session reconnects"
   await live.detach();
 });
 
+test("settings cannot send a prompt when the companion failed to load", async () => {
+  run.companion = false;
+  const live = session();
+  await live.start();
+  expect(() => live.companion.call("settings.schema")).toThrow("companion");
+  expect(run.received.filter((command) => command.type === "prompt")).toEqual([]);
+  await live.detach();
+});
+
+test("a file command named ompx cannot take over companion calls after a reload", async () => {
+  const live = session();
+  await live.start();
+  const before = run.received.length;
+  run.emit({ type: "available_commands_update", commands: [{ name: "ompx", source: "file" }] });
+  await until(() => live.companionHello === undefined);
+  expect(() => live.companion.call("settings.get")).toThrow("companion");
+  expect(run.received.slice(before).filter((command) => command.type === "prompt")).toEqual([]);
+  await live.detach();
+});
+
 test("the control process is started again after it exits", async () => {
   let started = 0;
   access = new FakeAccess(run, () => {
