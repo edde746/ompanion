@@ -32,7 +32,7 @@ export function RolesPage(props: { readonly target: ConfigTarget }) {
     let models: RpcModel[] = [];
     let recent: string[] = [];
     const loaded = await runReporting(async () => {
-      [models, recent] = await Promise.all([state.models(), state.recent()]);
+      [models, recent] = await Promise.all([state.models(role), state.recent()]);
     });
     if (!loaded) return;
     const selector = await pickModel({
@@ -63,17 +63,7 @@ export function RolesPage(props: { readonly target: ConfigTarget }) {
         title={t.config.sections.roles}
         subtitle={subtitle()}
         actions={
-          <>
-            <TextButton
-              icon={Symbols.sync}
-              onClick={() =>
-                void runReporting(() => state.models({ refresh: true }), { done: t.config.roles.modelsRefreshed })
-              }
-            >
-              {t.config.roles.refreshModels}
-            </TextButton>
-            <RefreshAction loading={state.loading()} onPressed={() => void state.load()} />
-          </>
+          <RefreshAction loading={state.loading()} onPressed={() => void state.load()} />
         }
       />
       <Show

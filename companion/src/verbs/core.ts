@@ -1,7 +1,7 @@
 import { type Agent, type AgentMessage, agentPauseGate } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, Settings } from "@oh-my-pi/pi-coding-agent";
 import { orderedSettings } from "@oh-my-pi/pi-coding-agent/config/all-settings";
-import { getKnownRoleIds, getRoleInfo } from "@oh-my-pi/pi-coding-agent/config/model-roles";
+import { getKnownRoleIds, getRoleInfo, roleCandidatePool } from "@oh-my-pi/pi-coding-agent/config/model-roles";
 import { cfgModelRoleStorage } from "@oh-my-pi/pi-coding-agent/config/model-settings";
 import { type AnySetting, all, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { createSettingsHost } from "@oh-my-pi/pi-coding-agent/config/settings-ui";
@@ -379,6 +379,26 @@ export const coreVerbs: VerbTable = {
 			await settings.flush();
 		}
 		return rolesState(settings);
+	},
+
+	"roles.models": async (args, { session }) => {
+		expectKeys(args, ["role"]);
+		const role = requireString(args, "role");
+		const registry = session.modelRegistry;
+		await registry.awaitBackgroundRefresh();
+		// The role's own pool, as omp's picker and the role's users choose from: a kind role (judge, image, web,
+		// speech, dictation) takes models RPC `get_available_models` (chat models only) never lists. Only the fields
+		// the app's picker shows: the full entries of every chat model run to megabytes.
+		const models = roleCandidatePool(role, session.settings, registry).map(model => ({
+			provider: model.provider,
+			id: model.id,
+			name: model.name,
+			reasoning: model.reasoning,
+			input: model.input,
+			contextWindow: model.contextWindow,
+			maxTokens: model.maxTokens,
+		}));
+		return { models };
 	},
 
 	"models.recent": async (args, { session }) => {

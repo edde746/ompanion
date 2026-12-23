@@ -1353,8 +1353,6 @@ export type Translations = {
       readonly storage: (args: { storage: Param }) => string;
       readonly projectIs: (args: { path: Param }) => string;
       readonly noProject: string;
-      readonly refreshModels: string;
-      readonly modelsRefreshed: string;
       readonly chatRoles: string;
       readonly kindRoles: string;
       readonly effective: string;

@@ -1471,8 +1471,6 @@
       "storage": "Die Modellauswahl von omp speichert Rollen in: $storage",
       "projectIs": "Projekt: $path",
       "noProject": "Öffne eine Sitzung auf diesem Rechner, um Projektrollen zuzuweisen.",
-      "refreshModels": "Modelle aktualisieren",
-      "modelsRefreshed": "Modellliste aktualisiert.",
       "chatRoles": "Chat-Rollen",
       "kindRoles": "Aufgabenarten",
       "effective": "Wirksam",

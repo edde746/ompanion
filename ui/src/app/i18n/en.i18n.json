@@ -1450,8 +1450,6 @@
       "storage": "omp's model picker saves roles to: $storage",
       "projectIs": "Project: $path",
       "noProject": "Open a session on this machine to assign project roles.",
-      "refreshModels": "Refresh models",
-      "modelsRefreshed": "Model list refreshed.",
       "chatRoles": "Chat roles",
       "kindRoles": "Task kinds",
       "effective": "In effect",

@@ -53,6 +53,7 @@ describe("calls", () => {
 				"settings.unset",
 				"roles.get",
 				"roles.set",
+				"roles.models",
 				"models.recent",
 				"goal.set",
 				"goal.pause",
@@ -310,6 +311,17 @@ describe("model roles", () => {
 		expect(role(state, "smol")).toMatchObject({ model: null, provenance: "default" });
 		expect((await globalConfig()).modelRoles ?? {}).toEqual({});
 		await omp.waitEvent("roles.changed", { since });
+	});
+
+	test("roles.models lists each role's own pool", async () => {
+		const ids = async (role: string) =>
+			((await omp.call("roles.models", { role })) as { models: { provider: string; id: string }[] }).models.map(
+				model => `${model.provider}/${model.id}`,
+			);
+		expect(await ids("smol")).toContain("fake/fake-1");
+		// The fake provider serves chat models only; a kind role gets models of its own kind (omp's keyless local ones).
+		expect(await ids("speech")).not.toContain("fake/fake-1");
+		expect(await ids("judge")).toContain("fake/fake-1");
 	});
 
 	test("a missing model is refused rather than read as a clear", async () => {

@@ -266,6 +266,15 @@ extensions), batched per microtask.
 
 Event `roles.changed` with `Roles` whenever the `modelRoles` setting changes.
 
+### roles.models
+
+`args: {role: string}` → `result: {models: {provider, id, name, reasoning, input, contextWindow?, maxTokens?}[]}`
+
+- The available models omp lets the role use (`roleCandidatePool`), the pool omp's own picker and the role's users
+  choose from: chat roles take chat models (`tiny` and `memory` tiny ones too), `judge` judge, tiny and chat models,
+  `image`, `speech`, `dictation` and `web` models of their kind. RPC `get_available_models` lists chat models only.
+- A custom role takes chat models. Only the listed fields: full model entries of every chat model run to megabytes.
+
 ### models.recent
 
 `args: {}` → `result: {models: string[]}`: the machine's most recently used models, newest first, as `provider/id`.

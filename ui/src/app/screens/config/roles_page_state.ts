@@ -1,8 +1,8 @@
 // The state of lib/screens/config/roles_page.dart's _RolesPageState, apart from its markup (roles_page.tsx), so its
 // contracts run in a test without a page.
 import { createSignal } from "solid-js";
-import { asJsonObject } from "../../../core/rpc/json_fields";
-import type { RpcModel } from "../../../core/rpc/results";
+import { asJsonObject, objects } from "../../../core/rpc/json_fields";
+import { type RpcModel, rpcModelFromJson } from "../../../core/rpc/results";
 import type { LiveSession } from "../../../core/session/live_session";
 import type { Subscription } from "../../../core/util/stream";
 import { type ModelRole, type RolesState, rolesStateFromJson } from "../../config/accounts";
@@ -59,9 +59,14 @@ export class RolesPageState {
     }
   }
 
-  async models(options: { refresh?: boolean } = {}): Promise<RpcModel[]> {
-    const control = await this.target.control();
-    return this.target.sessions.models(this.target.machine, control.rpc, options);
+  /**
+   * The models omp lets [role] use (`roles.models`): a kind role such as the judge takes models of its own kind,
+   * which RPC `get_available_models` (chat models only) never lists.
+   */
+  async models(role: ModelRole): Promise<RpcModel[]> {
+    const source = await this.source();
+    const result = asJsonObject(await source.companion.call("roles.models", { role: role.role }), "roles.models");
+    return objects(result, "models").map(rpcModelFromJson);
   }
 
   /** The machine's recently used models, newest first (`recentModels`): the picker lists them first. */
