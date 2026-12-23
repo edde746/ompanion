@@ -343,7 +343,8 @@ messageCount: number, assistantTurns: number | null, size: number, status: "comp
 "aborted" | "error" | "pending" | "unknown", parent: string | null, pinned: boolean}`. Same list as the TUI
 resume picker: pinned sessions first, then newest; untitled sessions without an answer are left out unless
 pinned. `parent` is the header's `parentSession`: a session id for forks, a path for
-`new_session {parentSession}`.
+`new_session {parentSession}`. `messageCount` is omp's listing count: from omp 19.8 only the messages it finds in the
+file's first 4 KB, so a lower bound.
 
 ### session.fork
 
@@ -511,8 +512,9 @@ Devices append it to the transcript, deduplicated by `role` + `timestamp`.
 ### compaction.started, compaction.ended
 
 Events, no `callId`. omp sends no frame for a manual compaction (the `/compact` prompt, RPC `compact`) until it
-ends: the prompt's response is `{agentInvoked: false}` at once and `command_output` "Compaction complete…" or
-"Compaction failed: …" comes last; `auto_compaction_*` covers only automatic compactions.
+ends: the prompt's response is `{agentInvoked: false}` at once and `command_output` "Compaction complete…" (from omp
+19.8 the method's word, "Soft compacted…") or "Compaction failed: …" comes last; `auto_compaction_*` covers only
+automatic compactions.
 - `compaction.started` `{}`: a compaction began making its summary (omp's `session.compacting` hook, which
   fires after omp's no-op checks, so "Nothing to compact" starts nothing). Background speculation is left out.
 - `compaction.ended` `{entry: CompactionEntry | null}`: the committed `compaction` entry, as `get_entries`
@@ -616,6 +618,10 @@ omp 18.4.11+ runs a goal controller of its own in rpc mode (`RpcGoalController`,
 companion detects it by `pi.pi.RpcClient` having a `goal` method). With it, the companion leaves the restore to omp,
 stands down from continuing when `goal.continuationModes` contains `rpc`, and applies its drop rule for the tools
 after the controller's own restore (below).
+
+omp 19.8+ also runs `/goal`, `/guided-goal` and `/loop` as rpc builtins, ahead of extension commands, and lists them
+as `builtin` in `get_available_commands`. The companion takes a prompt starting with one of these names in its `input`
+hook, which runs before both, so a typed command reaches the companion's goal and loop modes on every omp.
 
 ```ts
 // omp's own goal, exactly as `goal_updated` carries it.

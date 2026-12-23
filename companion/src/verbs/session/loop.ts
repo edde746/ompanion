@@ -1,5 +1,5 @@
 import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core";
-import type { AgentSession, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import {
 	describeLoopCondition,
 	evaluateLoopCondition,
@@ -401,7 +401,7 @@ function enabledNotice(parsed: ParsedLoopArgs): string {
 	return `Loop mode enabled.${limitSuffix}${remainingSuffix}${conditionSuffix} ${tail} Esc suspends the ongoing loop; /loop again to disable.`;
 }
 
-async function loopCommand(args: string, ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function loopCommand(args: string, ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	if (loop) {
 		disableLoop("Loop mode disabled.");
 		return;

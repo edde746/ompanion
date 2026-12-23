@@ -133,6 +133,19 @@ export const ompReleases: readonly OmpRelease[] = [
       "omp-windows-x64.exe": "1d45dcd283fb75bff3582f1d7b0bfc3a9ceaa8da67a8ca3c8999342e3a1dfd78",
     },
   },
+  {
+    version: "19.8.10",
+    assets: {
+      "omp-darwin-arm64": "d1f9d5c92ebd94067384b6504381597d59c90dbea46553f9a3b061969f039918",
+      "omp-darwin-x64": "2f7bd49f11e03193e14724730bc44c9238947d7f7570738c6245059ff1fa534d",
+      "omp-linux-arm64": "d96c86fbcbaf46b0b226b9977aa88bf27e85e63614d0a2b7ef08cb07d30a587b",
+      "omp-linux-musl-arm64": "68db271228312cfdc2c7725db346873e33e8b15db980d3d1d93da4d555df3471",
+      "omp-linux-musl-x64": "4887dfe38d8e983595d1d2daab4b2a64faab6ffc462e2bfe71e1229833644376",
+      "omp-linux-x64": "844408ef5a4cc0c269b20430fd7531d855abd38bc530f31181895330233fbdec",
+      "omp-windows-arm64.exe": "da2fe5b947b72c8dbaf261b9379714e06258482293a5ec7e72a555395a39a35b",
+      "omp-windows-x64.exe": "f14eea622df73da8415a227bb7d233203bd4ca306bf62ac1461a31d3c02ee51e",
+    },
+  },
 ];
 
 export function ompRelease(version: string): OmpRelease | undefined {

@@ -82,9 +82,9 @@ test("omp reads the uploaded file, and the model gets it with the pastes and the
   await viewWhere(session, (view) => idle(view) && answers(view).length > 0);
 
   const request = JSON.stringify((await fake.requests()).at(-1)!.body);
-  // omp wraps a mentioned file as `<file path="…">` with its lines numbered (hashline display).
+  // omp wraps a mentioned file as `<file path="…">`; up to 19.4 with its lines numbered, from 19.8 as is.
   expect(request).toContain(inJson(`<file path="${uploaded}">`));
-  expect(request).toContain("1:uploaded body 4b7e");
+  expect(request).toContain("uploaded body 4b7e");
   // The image follows the message text as image content; omp re-encodes it on the way (image-loading.ts).
   expect(request).toContain(`${inJson(prepared.message)}"},{"type":"image_url","image_url":{"url":"data:image/`);
   expect(request).not.toContain("large paste line");

@@ -49,10 +49,8 @@ describe("compaction events", () => {
 		const since = omp.mark();
 		await omp.command({ type: "prompt", message: "/compact" });
 		const ended = await omp.waitEvent("compaction.ended", { since });
-		await omp.waitFor(
-			frame => frame.type === "command_output" && String(frame.text).startsWith("Compaction complete"),
-			{ since },
-		);
+		// "Compaction complete…" up to omp 19.4; from 19.8 the method's own word ("Soft compacted…").
+		await omp.waitFor(frame => frame.type === "command_output", { since });
 		const order = omp.frames
 			.slice(since)
 			.map(frame => String(frame.type === "ompx" ? frame.event : frame.type))

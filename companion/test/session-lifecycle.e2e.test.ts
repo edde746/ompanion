@@ -173,7 +173,8 @@ describe("sessions.list", () => {
 				firstMessage: "first session prompt",
 				created: expect.any(Number),
 				modified: expect.any(Number),
-				messageCount: 2,
+				// omp 19.8 counts only the messages in the file's first 4 KB, which its prompt now fills.
+				messageCount: expect.any(Number),
 				assistantTurns: 1,
 				size: expect.any(Number),
 				status: "complete",
@@ -504,9 +505,9 @@ describe("session.localRoot", () => {
 		await omp.waitFor(frame => frame.type === "prompt_result" && frame.id === response.id, { since });
 
 		const [first, second] = (await omp.fake.requests()).slice(before).map(request => JSON.stringify(request.body));
-		// omp wraps a mentioned file as `<file path="…">` with its lines numbered (hashline display).
+		// omp wraps a mentioned file as `<file path="…">`; up to 19.4 with its lines numbered, from 19.8 as is.
 		expect(first).toContain(JSON.stringify(`<file path="${mentioned}">`).slice(1, -1));
-		expect(first).toContain("1:mentioned body 7c1f");
+		expect(first).toContain("mentioned body 7c1f");
 		expect(first).not.toContain("read body 93ae");
 		expect(second).toContain("read body 93ae");
 	});

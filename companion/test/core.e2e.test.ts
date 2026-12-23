@@ -78,20 +78,22 @@ describe("calls", () => {
 		);
 	});
 
-	test("ompx, goal, guided-goal and loop are extension commands, so the app can detect and send them", async () => {
+	test("ompx, goal, guided-goal and loop are listed, so the app can detect and send them", async () => {
 		const response = await omp.command({ type: "get_available_commands" });
 		const commands = (response.data as { commands: { name: string; source: string; description: string }[] })
 			.commands;
 		expect(commands.find(command => command.name === "ompx")).toMatchObject({ source: "extension" });
+		// omp 19.8 lists its own rpc builtins of these names instead; the companion's input hook still takes them.
+		const source = Bun.semver.order(OMP_VERSION, "19.8.0") >= 0 ? "builtin" : "extension";
 		expect(commands.find(command => command.name === "goal")).toMatchObject({
-			source: "extension",
+			source,
 			description: "Toggle goal mode (persistent autonomous objective for this session)",
 		});
 		expect(commands.find(command => command.name === "guided-goal")).toMatchObject({
-			source: "extension",
+			source,
 			description: "Have the agent interview you in chat, then set up goal mode",
 		});
-		expect(commands.find(command => command.name === "loop")?.source).toBe("extension");
+		expect(commands.find(command => command.name === "loop")?.source).toBe(source);
 	});
 
 	test("invalid calls get bad_request replies, never extension errors", async () => {

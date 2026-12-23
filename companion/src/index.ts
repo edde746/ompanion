@@ -8,7 +8,7 @@ import { registerHtmlRender } from "./html-render.ts";
 import { IDLE_EXIT_EVENT, idleRun, installIdleExit, tracked } from "./idle.ts";
 import { installKeepAwake } from "./keep-awake.ts";
 import { installNotifications, notifyVerbs } from "./notify.ts";
-import { type CallRequest, Refusal, VerbError, type VerbTable } from "./protocol.ts";
+import { type CallRequest, Refusal, type SlashCommand, VerbError, type VerbTable } from "./protocol.ts";
 import { coreEvents, coreVerbs, helloVerb, watchCore } from "./verbs/core.ts";
 import { installSessionHooks, sessionCommands, sessionEvents, sessionVerbs } from "./verbs/session.ts";
 import { continuationScheduled } from "./verbs/session/goal.ts";
@@ -72,11 +72,14 @@ async function bindMain(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> 
 		if (intents && !intents.isConfigured(session.settings)) {
 			intents.pinDefault(session.settings);
 			session.agent.intentTracing = intents.get(session.settings) === true;
-			// Newer omp schedules prompt changes around the model's prompt cache.
+			// Newer omp schedules prompt changes around the model's prompt cache; older omp (absent from the current
+			// typings) rebuilds the prompt at once. Every supported omp has one of the two.
 			if ("proposeHeadRefresh" in session && typeof session.proposeHeadRefresh === "function") {
 				await session.proposeHeadRefresh();
-			} else {
+			} else if ("refreshBaseSystemPrompt" in session && typeof session.refreshBaseSystemPrompt === "function") {
 				await session.refreshBaseSystemPrompt();
+			} else {
+				throw new Error("omp offers no way to refresh its system prompt");
 			}
 		}
 	}
@@ -143,19 +146,32 @@ export default function ompx(pi: ExtensionAPI): void {
 	for (const [name, command] of Object.entries(sessionCommands)) {
 		pi.registerCommand(name, {
 			description: command.description,
-			handler: async (args, ctx) => {
-				// Bound like `ompx`: without the main session's RPC UI, `channel()` throws (`extension_error`).
-				channel();
-				const session = mainSession(pi);
-				if (!session) throw new Error("the main session is not registered");
-				// Not awaited: the TUI runs these as builtins, outside its prompt path, so a dialog they wait on does
-				// not hold the goal continuation or the loop. omp counts an awaited handler as an admitted submission.
-				tracked(() => command.handler(args, ctx, session)).catch(error => {
-					// The TUI shows a refused or failed mode command as a notice (builtin-modes.ts runWithDetachedModeDraft).
-					if (error instanceof Refusal) ctx.ui.notify(error.message, error.level);
-					else ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-				});
-			},
+			handler: async (args, ctx) => runSessionCommand(pi, command, args, ctx),
 		});
 	}
+	// omp 19.8 runs `/goal`, `/guided-goal` and `/loop` as rpc builtins of its own, ahead of extension commands. The
+	// input hook runs before both, so a typed command reaches the companion's goal and loop modes on every omp.
+	pi.on("input", (event, ctx) => {
+		if (event.source !== "rpc" || !event.text.startsWith("/")) return undefined;
+		const space = event.text.search(/\s/);
+		const name = event.text.slice(1, space < 0 ? undefined : space);
+		const command = Object.hasOwn(sessionCommands, name) ? sessionCommands[name] : undefined;
+		if (!command) return undefined;
+		runSessionCommand(pi, command, space < 0 ? "" : event.text.slice(space + 1).trim(), ctx);
+		return { handled: true };
+	});
+}
+
+function runSessionCommand(pi: ExtensionAPI, command: SlashCommand, args: string, ctx: ExtensionContext): void {
+	// Bound like `ompx`: without the main session's RPC UI, `channel()` throws (`extension_error`).
+	channel();
+	const session = mainSession(pi);
+	if (!session) throw new Error("the main session is not registered");
+	// Not awaited: the TUI runs these as builtins, outside its prompt path, so a dialog they wait on does not hold the
+	// goal continuation or the loop. omp counts an awaited handler as an admitted submission.
+	tracked(() => command.handler(args, ctx, session)).catch(error => {
+		// The TUI shows a refused or failed mode command as a notice (builtin-modes.ts runWithDetachedModeDraft).
+		if (error instanceof Refusal) ctx.ui.notify(error.message, error.level);
+		else ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+	});
 }

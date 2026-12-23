@@ -81,13 +81,18 @@ function agent(data: unknown, id: string): AgentRow | undefined {
 describe("subagents", () => {
 	test("a task spawn shows up in the roster and agents.updated, then parks when idle", async () => {
 		const since = omp.mark();
+		// `solutionSpace` is required from omp 19.8; older omp drops the undeclared key.
+		const spawn = { i: "Delegating", agent: "task", name: "Helper", task: "Say hi", solutionSpace: "one reply" };
 		await omp.fake.enqueue([
-			{ steps: [{ toolCall: { name: "task", arguments: { i: "Delegating", agent: "task", name: "Helper", task: "Say hi" } } }] },
+			{ steps: [{ toolCall: { name: "task", arguments: spawn } }] },
 			{ steps: [{ toolCall: { name: "yield", arguments: { i: "Done", data: { greeting: "hi" } } } }] },
 			{ steps: [{ text: "the helper said hi" }] },
 		]);
 		const response = await omp.command({ type: "prompt", message: "delegate a greeting" });
 		await omp.waitFor(frame => frame.type === "prompt_result" && frame.id === response.id, { since });
+		// omp 19.8 spawns the task in the background: the prompt can settle before the agent registers.
+		const spawned = await omp.waitEvent("agents.updated", { since, where: data => agent(data, "Helper") !== undefined });
+		expect(agent(spawned.data, "Helper")).toMatchObject({ kind: "sub", parentId: "Main" });
 		expect(agent(await omp.call("agents.list"), "Helper")).toMatchObject({ kind: "sub", parentId: "Main" });
 		const parked = await omp.waitEvent("agents.updated", {
 			since,

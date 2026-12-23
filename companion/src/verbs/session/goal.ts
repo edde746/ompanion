@@ -1,5 +1,5 @@
 import { type AgentMessage, AgentBusyError } from "@oh-my-pi/pi-agent-core";
-import type { AgentSession, ExtensionAPI, ExtensionCommandContext, RpcClient } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession, ExtensionAPI, ExtensionContext, RpcClient } from "@oh-my-pi/pi-coding-agent";
 import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import type { GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
 import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
@@ -562,7 +562,7 @@ function coarseDuration(totalSeconds: number): string {
 }
 
 /** `/goal budget <N|off>`, lenient like the TUI: `parseInt`, so `12abc` is 12. */
-async function goalBudgetCommand(ctx: ExtensionCommandContext, session: AgentSession, raw: string): Promise<void> {
+async function goalBudgetCommand(ctx: ExtensionContext, session: AgentSession, raw: string): Promise<void> {
 	if (!goalRunning(session)) throw new Refusal("failed", "No active goal.", "warning");
 	assertBudgetAdjustable(session);
 	const trimmed = raw.trim().toLowerCase();
@@ -577,7 +577,7 @@ async function goalBudgetCommand(ctx: ExtensionCommandContext, session: AgentSes
 	ctx.ui.notify(tokenBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${tokenBudget}.`, "info");
 }
 
-async function goalBudgetEditor(ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function goalBudgetEditor(ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	const budget = session.getGoalModeState()?.goal.tokenBudget;
 	const input = (
 		await ctx.ui.editor(
@@ -590,11 +590,11 @@ async function goalBudgetEditor(ctx: ExtensionCommandContext, session: AgentSess
 	if (input) await goalBudgetCommand(ctx, session, input);
 }
 
-async function objectiveEditor(ctx: ExtensionCommandContext): Promise<string | undefined> {
+async function objectiveEditor(ctx: ExtensionContext): Promise<string | undefined> {
 	return (await ctx.ui.editor("Goal objective", undefined, undefined, { promptStyle: true }))?.trim() || undefined;
 }
 
-async function confirmAndDropGoal(ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function confirmAndDropGoal(ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	assertDroppable(session);
 	const confirmed = await ctx.ui.confirm(
 		"Drop goal?",
@@ -605,18 +605,18 @@ async function confirmAndDropGoal(ctx: ExtensionCommandContext, session: AgentSe
 	ctx.ui.notify("Goal dropped.", "info");
 }
 
-async function pauseGoalCommand(ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function pauseGoalCommand(ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	await pauseGoal(session);
 	ctx.ui.notify("Goal mode paused.", "info");
 }
 
-async function resumeGoalCommand(ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function resumeGoalCommand(ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	await resumeGoal(session);
 	ctx.ui.notify("Goal mode resumed.", "info");
 }
 
 /** The bare `/goal` menu of a running or paused goal (#openGoalMenu). */
-async function goalMenu(ctx: ExtensionCommandContext, session: AgentSession, running: boolean): Promise<void> {
+async function goalMenu(ctx: ExtensionContext, session: AgentSession, running: boolean): Promise<void> {
 	const goal = session.getGoalModeState()?.goal;
 	if (!goal) return;
 	const summary = goal.objective.length > 48 ? `${goal.objective.slice(0, 47)}…` : goal.objective;
@@ -643,7 +643,7 @@ async function goalMenu(ctx: ExtensionCommandContext, session: AgentSession, run
 }
 
 async function goalSubcommand(
-	ctx: ExtensionCommandContext,
+	ctx: ExtensionContext,
 	session: AgentSession,
 	sub: string,
 	rest: string,
@@ -679,7 +679,7 @@ async function goalSubcommand(
 }
 
 /** `/goal [objective | set | show | pause | resume | drop | budget]` (handleGoalModeCommand). */
-async function goalCommand(args: string, ctx: ExtensionCommandContext, session: AgentSession): Promise<void> {
+async function goalCommand(args: string, ctx: ExtensionContext, session: AgentSession): Promise<void> {
 	assertGoalModeAllowed(session);
 	const trimmed = args.trim();
 	const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);

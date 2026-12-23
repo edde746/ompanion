@@ -1,4 +1,4 @@
-import type { AgentSession, ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession, ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
 /** Wire contract: docs/contracts/ompx.md. */
 
@@ -61,7 +61,7 @@ export type VerbTable = Readonly<Record<string, VerbHandler>>;
 /** A slash command the companion registers next to `ompx`; it acts on the main session. */
 export interface SlashCommand {
 	readonly description: string;
-	handler(args: string, ctx: ExtensionCommandContext, session: AgentSession): Promise<void>;
+	handler(args: string, ctx: ExtensionContext, session: AgentSession): Promise<void>;
 }
 
 export type CommandTable = Readonly<Record<string, SlashCommand>>;
