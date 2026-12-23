@@ -1,0 +1,7 @@
+Fixed
+- Works with omp 19.8.10; installs it on machines without omp
+- Judge, image, web search, speech and dictation roles list the models omp allows for them, not chat models
+- Typed /goal, /guided-goal and /loop work again with omp 19.8
+
+Changed
+- The roles page loads each role's models when the picker opens; the Refresh models button is gone

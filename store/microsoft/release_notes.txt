@@ -1,5 +1,9 @@
 ## Fixed
 
-- With omp 19.8.2 or later, machine settings, roles and providers load again, and the app's internal /ompx commands no longer appear in the chat as prompts
-- Machine settings, roles and providers open for a chat that runs without the companion, using the machine's own settings
-- Opening a conversation with tall tool cards no longer rebuilds the visible rows on every streaming update
+- Works with omp 19.8.10, and installs it on a machine that lacks omp
+- Picking a model for the Judge, Image generation, Web search, Speech or Dictation role lists the models omp lets that role use, instead of the chat models
+- With omp 19.8 or later, typed /goal, /guided-goal and /loop commands run the app's goal and loop modes again
+
+## Changed
+
+- The roles page no longer has a Refresh models button: the picker loads each role's models when it opens
