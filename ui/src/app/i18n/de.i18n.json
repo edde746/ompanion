@@ -912,7 +912,7 @@
     "offline": "Offline",
     "connecting": "Verbindung wird hergestellt…",
     "online": "omp $version",
-    "needsOmp": "omp erforderlich: $reason",
+    "needsOmp": "$reason",
     "connect": "Verbinden",
     "install": "omp installieren",
     "installOn": "omp auf $machine installieren",
